@@ -1,0 +1,5 @@
+- utils related to the data collected by `apps/transport-mode-data-collector`
+- For now, it should have:
+    - download functionality
+    - individual session data view as line charts with tkinter and matplotlib, with keyboard arrow navigation. Given a directory, it goes through each `.json.gz` sequentially and recursively and display the data.
+- Reference `apps\transport-mode-data-collector\server\scripts`
