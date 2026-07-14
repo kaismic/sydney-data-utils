@@ -1,0 +1,69 @@
+# Sydney Data Utils
+
+Python utilities for session data collected by
+`apps/transport-mode-data-collector`.
+
+## Configuration
+
+All scripts read `session-download.json` by default. Keep this file local; it is
+ignored by git because it contains environment-specific AWS resources and output
+paths.
+
+Expected keys:
+
+```json
+{
+  "bucket": "transport-data-sessions-...",
+  "table": "TransportSessions",
+  "sync-new": true,
+  "output-dir": "D:/us-tmd/downloaded_sessions"
+}
+```
+
+Optional keys include `download-s3-key`, `checkpoint-file`, `since-ms`,
+`decompress`, and `overwrite`.
+
+## Scripts
+
+Download new uploaded session payloads:
+
+```powershell
+python download_sessions.py
+```
+
+Inspect participant upload counts and latest upload details from DynamoDB
+without downloading payloads:
+
+```powershell
+python inspect_session_stats.py
+```
+
+Print received session metadata rows instead:
+
+```powershell
+python inspect_session_stats.py --list-sessions
+```
+
+Browse downloaded `.json.gz` payloads recursively as line charts:
+
+```powershell
+python plot_session_json.py
+```
+
+You can also pass a directory explicitly:
+
+```powershell
+python plot_session_json.py D:/us-tmd/downloaded_sessions
+```
+
+Use the left and right arrow keys to move between sessions. The viewer plots
+the magnitude of xyz sensor groups with `sqrt(x^2 + y^2 + z^2)` and plots
+single-value sensors, such as pressure, directly.
+
+## Tests
+
+Run the local unit tests with:
+
+```powershell
+python -m unittest discover -s . -p "test_*.py"
+```
