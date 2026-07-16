@@ -90,6 +90,7 @@ class ReportDownloadedSessionsTests(unittest.TestCase):
         self.assertEqual(len(report["sessions"]), 3)
         self.assertIn(["participant_001", "1", "1", "2"], report["mode_count_rows"])
         self.assertIn(["participant_002", "1", "", "1"], report["mode_count_rows"])
+        self.assertIn(["Total", "2", "1", "3"], report["mode_count_rows"])
         self.assertIn(
             ["participant_001", "1:00", "2:00", "3:00"],
             report["duration_rows"],
@@ -98,7 +99,9 @@ class ReportDownloadedSessionsTests(unittest.TestCase):
             ["participant_002", "0:30", "", "0:30"],
             report["duration_rows"],
         )
+        self.assertIn(["Total", "1:30", "2:00", "3:30"], report["duration_rows"])
         self.assertIn(["bus", "2", "2", "1:30", "6"], report["mode_rows"])
+        self.assertIn(["Total", "3", "2", "3:30", "8"], report["mode_rows"])
 
     def test_render_report_includes_requested_section_titles(self):
         report = {
@@ -115,6 +118,28 @@ class ReportDownloadedSessionsTests(unittest.TestCase):
 
         self.assertIn("Transport Mode Count vs Participants", rendered)
         self.assertIn("Total Uploaded Session Duration vs Participants", rendered)
+
+    def test_render_table_adds_separator_before_total_row(self):
+        rendered = report_downloaded_sessions.render_table(
+            [
+                ["Participant", "bus", "Total"],
+                ["participant_001", "2", "2"],
+                ["Total", "2", "2"],
+            ]
+        )
+
+        self.assertEqual(
+            rendered,
+            "\n".join(
+                [
+                    "Participant      bus  Total",
+                    "---------------  ---  -----",
+                    "participant_001  2    2",
+                    "---------------  ---  -----",
+                    "Total            2    2",
+                ]
+            ),
+        )
 
 
 def write_gzip_json(path, payload):

@@ -68,7 +68,8 @@ python report_downloaded_sessions.py
 
 The report includes transport-mode counts by participant, uploaded session
 duration by participant, participant totals, mode totals, phone-position totals,
-and any payload read/parse errors. A directory can also be supplied explicitly:
+footer totals, and any payload read/parse errors. A directory can also be
+supplied explicitly:
 
 ```powershell
 python report_downloaded_sessions.py D:/us-tmd/downloaded_sessions

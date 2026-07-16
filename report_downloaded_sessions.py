@@ -265,6 +265,12 @@ def participant_mode_count_rows(sessions):
             + [str(counts[(participant, mode)] or "") for mode in modes]
             + [str(total)]
         )
+    if rows:
+        rows.append(
+            ["Total"]
+            + [str(sum(counts[(participant, mode)] for participant in participants) or "") for mode in modes]
+            + [str(len(sessions))]
+        )
     return [["Participant"] + modes + ["Total"]] + rows
 
 
@@ -288,6 +294,15 @@ def participant_duration_rows(sessions):
             ]
             + [format_duration(total)]
         )
+    if rows:
+        rows.append(
+            ["Total"]
+            + [
+                format_duration(sum(durations[(participant, mode)] for participant in participants))
+                for mode in modes
+            ]
+            + [format_duration(sum_duration(session.duration_seconds for session in sessions))]
+        )
     return [["Participant"] + modes + ["Total"]] + rows
 
 
@@ -307,6 +322,20 @@ def participant_summary_rows(sessions):
                 str(len({session.device_id for session in participant_sessions})),
                 ", ".join(sorted({session.vehicle_type for session in participant_sessions})),
                 format_timestamp(max_uploaded_at(participant_sessions)),
+            ]
+        )
+    if rows:
+        total_duration = sum_duration(session.duration_seconds for session in sessions)
+        rows.append(
+            [
+                "Total",
+                str(len(sessions)),
+                format_duration(total_duration),
+                format_duration(total_duration / len(sessions) if sessions else 0),
+                format_int(sum(session.sample_count for session in sessions)),
+                str(len({session.device_id for session in sessions})),
+                ", ".join(sorted({session.vehicle_type for session in sessions})),
+                format_timestamp(max_uploaded_at(sessions)),
             ]
         )
     return [
@@ -337,6 +366,16 @@ def mode_summary_rows(sessions):
                 format_int(sum(session.sample_count for session in mode_sessions)),
             ]
         )
+    if rows:
+        rows.append(
+            [
+                "Total",
+                str(len(sessions)),
+                str(len({session.participant_id for session in sessions})),
+                format_duration(sum_duration(session.duration_seconds for session in sessions)),
+                format_int(sum(session.sample_count for session in sessions)),
+            ]
+        )
     return [["Mode", "Sessions", "Participants", "Duration", "Samples"]] + rows
 
 
@@ -351,6 +390,15 @@ def phone_position_rows(sessions):
                 str(len(position_sessions)),
                 str(len({session.participant_id for session in position_sessions})),
                 format_duration(sum_duration(session.duration_seconds for session in position_sessions)),
+            ]
+        )
+    if rows:
+        rows.append(
+            [
+                "Total",
+                str(len(sessions)),
+                str(len({session.participant_id for session in sessions})),
+                format_duration(sum_duration(session.duration_seconds for session in sessions)),
             ]
         )
     return [["Phone position", "Sessions", "Participants", "Duration"]] + rows
@@ -409,6 +457,8 @@ def render_table(rows):
     widths = [max(len(row[index]) for row in string_rows) for index in range(len(string_rows[0]))]
     lines = []
     for row_index, row in enumerate(string_rows):
+        if row_index > 1 and row[0] == "Total":
+            lines.append("  ".join("-" * width for width in widths).rstrip())
         lines.append("  ".join(value.ljust(widths[index]) for index, value in enumerate(row)).rstrip())
         if row_index == 0:
             lines.append("  ".join("-" * width for width in widths).rstrip())
