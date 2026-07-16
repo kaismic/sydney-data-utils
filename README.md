@@ -56,9 +56,14 @@ You can also pass a directory explicitly:
 python plot_session_json.py D:/us-tmd/downloaded_sessions
 ```
 
-Use the left and right arrow keys to move between sessions. The viewer plots
-the magnitude of xyz sensor groups with `sqrt(x^2 + y^2 + z^2)` and plots
-single-value sensors, such as pressure, directly.
+Use the left and right arrow keys to move between sessions. The viewer title
+shows the session id, participant id, session start time, transport mode, and
+phone position. The participant dropdown filters the session dropdown without
+changing the currently displayed chart; selecting a session switches the chart.
+Session dropdown rows show the first 8 characters of the session id, transport
+mode, and phone position. The viewer plots the magnitude of xyz sensor groups
+with `sqrt(x^2 + y^2 + z^2)` and plots single-value sensors, such as pressure,
+directly.
 
 Display local summary tables for downloaded sessions in `output-dir`:
 

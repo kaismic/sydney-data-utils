@@ -69,6 +69,210 @@ class PlotSessionJsonTests(unittest.TestCase):
 
             self.assertEqual(plot_session_json.load_payload(path), payload)
 
+    def test_session_title_includes_participant_and_start_time(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "raw" / "participant_001" / "device-a" / "session.json.gz"
+            path.parent.mkdir(parents=True)
+            metadata_path = path.with_suffix(".gz.metadata.json")
+            metadata_path.write_text(
+                json.dumps(
+                    {
+                        "participant_id": "participant_009",
+                        "started_at_ms": 1000,
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            title = plot_session_json.session_title(
+                {
+                    "session_id": "abcdef123456",
+                    "vehicle_type": "Bus",
+                    "phone_position": "Hand",
+                },
+                path,
+            )
+
+        self.assertEqual(
+            title,
+            "abcdef123456 | participant_009 | start: 1970-01-01T00:00:01+00:00 | bus | hand",
+        )
+
+    def test_session_dropdown_label_uses_short_id_mode_and_position(self):
+        record = plot_session_json.SessionRecord(
+            path=Path("session.json.gz"),
+            session_id="abcdef123456",
+            participant_id="participant_001",
+            vehicle_type="train",
+            phone_position="pocket",
+            started_at_ms=None,
+        )
+
+        self.assertEqual(
+            plot_session_json.session_dropdown_label(record),
+            "abcdef12 | train | pocket",
+        )
+
+    def test_participant_selection_does_not_render_until_session_is_selected(self):
+        records = [
+            plot_session_json.SessionRecord(
+                path=Path("first.json.gz"),
+                session_id="first-session",
+                participant_id="participant_001",
+                vehicle_type="bus",
+                phone_position="hand",
+                started_at_ms=None,
+            ),
+            plot_session_json.SessionRecord(
+                path=Path("second.json.gz"),
+                session_id="second-session",
+                participant_id="participant_002",
+                vehicle_type="train",
+                phone_position="pocket",
+                started_at_ms=None,
+            ),
+        ]
+        browser = plot_session_json.SessionPlotBrowser(
+            records=records,
+            tk=FakeTkModule(),
+            ttk=FakeTtkModule(),
+            figure_cls=FakeFigure,
+            canvas_cls=FakeCanvas,
+        )
+        initial_draw_count = browser.canvas.draw_count
+
+        browser.participant_var.set("participant_002")
+        browser.on_participant_selected()
+
+        self.assertEqual(browser.index, 0)
+        self.assertEqual(browser.canvas.draw_count, initial_draw_count)
+        self.assertEqual(
+            browser.session_combo.values,
+            ["second-s | train | pocket"],
+        )
+        self.assertEqual(browser.session_var.get(), "")
+
+        browser.session_combo.current(0)
+        browser.on_session_selected()
+
+        self.assertEqual(browser.index, 1)
+        self.assertGreater(browser.canvas.draw_count, initial_draw_count)
+
+
+class FakeTkModule:
+    TOP = "top"
+    LEFT = "left"
+    BOTH = "both"
+    X = "x"
+    W = "w"
+
+    Tk = None
+    StringVar = None
+
+    def __init__(self):
+        self.Tk = FakeRoot
+        self.StringVar = FakeStringVar
+
+
+class FakeRoot:
+    def title(self, _value):
+        pass
+
+    def geometry(self, _value):
+        pass
+
+    def bind(self, _event, _callback):
+        pass
+
+    def mainloop(self):
+        pass
+
+    def destroy(self):
+        pass
+
+
+class FakeStringVar:
+    def __init__(self):
+        self.value = ""
+
+    def set(self, value):
+        self.value = value
+
+    def get(self):
+        return self.value
+
+
+class FakeWidget:
+    def __init__(self, *_args, **_kwargs):
+        self.configs = {}
+
+    def pack(self, *_args, **_kwargs):
+        pass
+
+    def bind(self, *_args, **_kwargs):
+        pass
+
+    def config(self, **kwargs):
+        self.configs.update(kwargs)
+
+
+class FakeCombobox(FakeWidget):
+    def __init__(self, *_args, textvariable=None, values=None, **_kwargs):
+        super().__init__()
+        self.textvariable = textvariable
+        self.values = list(values or [])
+        self.current_index = -1
+
+    def config(self, **kwargs):
+        super().config(**kwargs)
+        if "values" in kwargs:
+            self.values = list(kwargs["values"])
+
+    def current(self, index=None):
+        if index is None:
+            return self.current_index
+        self.current_index = index
+        if 0 <= index < len(self.values) and self.textvariable is not None:
+            self.textvariable.set(self.values[index])
+
+
+class FakeTtkModule:
+    Frame = FakeWidget
+    Label = FakeWidget
+    Button = FakeWidget
+    Combobox = FakeCombobox
+
+
+class FakeCanvas:
+    def __init__(self, _figure, master=None):
+        self.widget = FakeWidget()
+        self.draw_count = 0
+
+    def get_tk_widget(self):
+        return self.widget
+
+    def draw_idle(self):
+        self.draw_count += 1
+
+
+class FakeFigure:
+    def __init__(self, *_args, **_kwargs):
+        pass
+
+    def clear(self):
+        pass
+
+    def subplots(self, *_args, **_kwargs):
+        return FakeAxis()
+
+
+class FakeAxis:
+    def axis(self, *_args, **_kwargs):
+        pass
+
+    def text(self, *_args, **_kwargs):
+        pass
+
 
 if __name__ == "__main__":
     unittest.main()

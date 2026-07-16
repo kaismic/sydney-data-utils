@@ -2,6 +2,10 @@ import argparse
 import gzip
 import json
 import math
+import re
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from pathlib import Path
 
 from session_config import DEFAULT_CONFIG_FILE, configured_output_dir, read_config
@@ -15,6 +19,18 @@ SENSOR_GROUPS = (
 )
 
 MAX_PLOT_POINTS = 20000
+PARTICIPANT_ID_PATTERN = re.compile(r"^participant_\d{3}$")
+UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True)
+class SessionRecord:
+    path: Path
+    session_id: str
+    participant_id: str
+    vehicle_type: str
+    phone_position: str
+    started_at_ms: int | None
 
 
 def main(argv=None):
@@ -52,6 +68,36 @@ def list_session_files(directory):
     return sorted(path for path in root.rglob("*.json.gz") if path.is_file())
 
 
+def build_session_records(files):
+    records = []
+    for path in files:
+        try:
+            payload = load_payload(path)
+            if not isinstance(payload, dict):
+                payload = {}
+        except Exception:
+            payload = {}
+        metadata = load_sidecar_metadata(path)
+        records.append(session_record_for(path, payload, metadata))
+    return records
+
+
+def session_record_for(path, payload, metadata=None):
+    metadata = metadata or {}
+    return SessionRecord(
+        path=Path(path),
+        session_id=str(first_value(payload, metadata, "session_id") or Path(path).stem),
+        participant_id=participant_id_for(path, payload, metadata),
+        vehicle_type=normalized_text(
+            first_value(payload, metadata, "vehicle_type", "transport_mode")
+        ),
+        phone_position=normalized_text(first_value(payload, metadata, "phone_position")),
+        started_at_ms=integer_or_none(
+            first_value(payload, metadata, "started_at_ms", "trimmed_start_ms")
+        ),
+    )
+
+
 def load_payload(path):
     path = Path(path)
     if path.suffix == ".gz":
@@ -60,6 +106,59 @@ def load_payload(path):
 
     with path.open("r", encoding="utf-8") as f:
         return json.load(f)
+
+
+def load_sidecar_metadata(path):
+    path = Path(path)
+    candidates = [
+        path.with_suffix(f"{path.suffix}.metadata.json"),
+        path.with_suffix(".metadata.json"),
+    ]
+    for candidate in candidates:
+        if candidate.exists():
+            with candidate.open("r", encoding="utf-8") as stream:
+                data = json.load(stream)
+            if isinstance(data, dict):
+                return data
+    return {}
+
+
+def first_value(payload, metadata, *keys):
+    for key in keys:
+        for source in (payload, metadata):
+            value = source.get(key)
+            if value is not None and value != "":
+                return value
+    return None
+
+
+def participant_id_for(path, payload, metadata):
+    value = first_value(payload, metadata, "participant_id")
+    if value:
+        return str(value)
+    return participant_id_from_path(path) or UNKNOWN
+
+
+def participant_id_from_path(path):
+    for part in Path(path).parts:
+        if PARTICIPANT_ID_PATTERN.fullmatch(part):
+            return part
+    return None
+
+
+def normalized_text(value):
+    if value is None or value == "":
+        return UNKNOWN
+    return str(value).strip().lower() or UNKNOWN
+
+
+def integer_or_none(value):
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        return int(value)
+    except (TypeError, ValueError):
+        return None
 
 
 def prepare_series(samples, max_points=MAX_PLOT_POINTS):
@@ -121,15 +220,41 @@ def number_or_none(value):
 
 
 def session_title(payload, path):
-    session_id = payload.get("session_id") or Path(path).name
-    vehicle_type = payload.get("vehicle_type")
-    phone_position = payload.get("phone_position")
-    details = [str(session_id)]
-    if vehicle_type:
-        details.append(str(vehicle_type))
-    if phone_position:
-        details.append(str(phone_position))
-    return " | ".join(details)
+    metadata = load_sidecar_metadata(path)
+    record = session_record_for(path, payload, metadata)
+    details = [
+        record.session_id,
+        record.participant_id,
+        f"start: {format_timestamp(record.started_at_ms)}",
+        record.vehicle_type,
+        record.phone_position,
+    ]
+    return " | ".join(value for value in details if value)
+
+
+def format_timestamp(timestamp_ms):
+    if timestamp_ms is None:
+        return UNKNOWN
+    return datetime.fromtimestamp(timestamp_ms / 1000, tz=timezone.utc).isoformat()
+
+
+def session_dropdown_label(record):
+    session_id = record.session_id or record.path.name
+    short_session_id = session_id[:8]
+    return f"{short_session_id} | {record.vehicle_type} | {record.phone_position}"
+
+
+def unique_labels(records, label_fn):
+    counts = defaultdict(int)
+    labels = []
+    for record in records:
+        base_label = label_fn(record)
+        counts[base_label] += 1
+        if counts[base_label] == 1:
+            labels.append(base_label)
+        else:
+            labels.append(f"{base_label} ({counts[base_label]})")
+    return labels
 
 
 def run_browser(files):
@@ -145,7 +270,7 @@ def run_browser(files):
         ) from exc
 
     browser = SessionPlotBrowser(
-        files=files,
+        records=build_session_records(files),
         tk=tk,
         ttk=ttk,
         figure_cls=Figure,
@@ -155,10 +280,22 @@ def run_browser(files):
 
 
 class SessionPlotBrowser:
-    def __init__(self, files, tk, ttk, figure_cls, canvas_cls):
-        self.files = list(files)
+    def __init__(self, records, tk, ttk, figure_cls, canvas_cls):
+        self.records = list(records)
+        self.participant_records = defaultdict(list)
+        for record in self.records:
+            self.participant_records[record.participant_id].append(record)
+        self.participants = sorted(self.participant_records)
+        self.session_labels_by_participant = {
+            participant: unique_labels(
+                self.participant_records[participant],
+                session_dropdown_label,
+            )
+            for participant in self.participants
+        }
         self.tk = tk
         self.index = 0
+        self.updating_controls = False
 
         self.root = tk.Tk()
         self.root.title("Session data viewer")
@@ -172,6 +309,29 @@ class SessionPlotBrowser:
 
         self.next_button = ttk.Button(toolbar, text=">", width=4, command=self.next)
         self.next_button.pack(side=tk.LEFT, padx=(6, 12))
+
+        ttk.Label(toolbar, text="Participant").pack(side=tk.LEFT)
+        self.participant_var = tk.StringVar()
+        self.participant_combo = ttk.Combobox(
+            toolbar,
+            textvariable=self.participant_var,
+            values=self.participants,
+            state="readonly",
+            width=18,
+        )
+        self.participant_combo.pack(side=tk.LEFT, padx=(6, 12))
+        self.participant_combo.bind("<<ComboboxSelected>>", self.on_participant_selected)
+
+        ttk.Label(toolbar, text="Session").pack(side=tk.LEFT)
+        self.session_var = tk.StringVar()
+        self.session_combo = ttk.Combobox(
+            toolbar,
+            textvariable=self.session_var,
+            state="readonly",
+            width=34,
+        )
+        self.session_combo.pack(side=tk.LEFT, padx=(6, 12))
+        self.session_combo.bind("<<ComboboxSelected>>", self.on_session_selected)
 
         self.status = ttk.Label(toolbar, anchor=tk.W)
         self.status.pack(side=tk.LEFT, fill=tk.X, expand=True)
@@ -198,15 +358,63 @@ class SessionPlotBrowser:
             self.index += 1
             self.render()
 
+    @property
+    def files(self):
+        return [record.path for record in self.records]
+
+    def on_participant_selected(self, _event=None):
+        if self.updating_controls:
+            return
+        participant = self.participant_var.get()
+        self.update_session_dropdown(participant)
+
+    def on_session_selected(self, _event=None):
+        if self.updating_controls:
+            return
+        participant = self.participant_var.get()
+        selected_index = self.session_combo.current()
+        if selected_index < 0:
+            return
+        participant_records = self.participant_records.get(participant, [])
+        if selected_index >= len(participant_records):
+            return
+        self.index = self.records.index(participant_records[selected_index])
+        self.render()
+
+    def update_session_dropdown(self, participant, selected_record=None):
+        labels = self.session_labels_by_participant.get(participant, [])
+        self.session_combo.config(values=labels)
+        if not labels:
+            self.session_var.set("")
+            return
+
+        if selected_record in self.participant_records.get(participant, []):
+            selected_index = self.participant_records[participant].index(selected_record)
+            self.session_combo.current(selected_index)
+            return
+
+        self.session_combo.current(-1)
+        self.session_var.set("")
+
+    def sync_controls_to_current(self, record):
+        self.updating_controls = True
+        try:
+            self.participant_var.set(record.participant_id)
+            self.update_session_dropdown(record.participant_id, selected_record=record)
+        finally:
+            self.updating_controls = False
+
     def render(self):
-        path = self.files[self.index]
+        record = self.records[self.index]
+        path = record.path
         self.figure.clear()
+        self.sync_controls_to_current(record)
         self.status.config(
-            text=f"{self.index + 1}/{len(self.files)}  {path}"
+            text=f"{self.index + 1}/{len(self.records)}  {path}"
         )
         self.previous_button.config(state="normal" if self.index > 0 else "disabled")
         self.next_button.config(
-            state="normal" if self.index < len(self.files) - 1 else "disabled"
+            state="normal" if self.index < len(self.records) - 1 else "disabled"
         )
 
         try:
