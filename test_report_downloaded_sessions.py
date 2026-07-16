@@ -1,0 +1,127 @@
+import gzip
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+
+MODULE_DIR = Path(__file__).resolve().parent
+sys.path.insert(0, str(MODULE_DIR))
+
+import report_downloaded_sessions
+
+
+class ReportDownloadedSessionsTests(unittest.TestCase):
+    def test_list_session_files_avoids_metadata_and_decompressed_duplicates(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            (root / "raw" / "participant_001" / "device-a").mkdir(parents=True)
+            gzip_path = root / "raw" / "participant_001" / "device-a" / "s1.json.gz"
+            json_copy = root / "raw" / "participant_001" / "device-a" / "s1.json"
+            metadata = root / "raw" / "participant_001" / "device-a" / "s1.json.gz.metadata.json"
+            json_only = root / "raw" / "participant_001" / "device-a" / "s2.json"
+            hidden = root / ".download_checkpoint.json"
+
+            gzip_path.write_bytes(b"")
+            json_copy.write_text("{}", encoding="utf-8")
+            metadata.write_text("{}", encoding="utf-8")
+            json_only.write_text("{}", encoding="utf-8")
+            hidden.write_text("{}", encoding="utf-8")
+
+            self.assertEqual(
+                report_downloaded_sessions.list_session_files(root),
+                [gzip_path, json_only],
+            )
+
+    def test_build_report_counts_modes_and_durations_by_participant(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            first = root / "raw" / "participant_001" / "device-a" / "s1.json.gz"
+            second = root / "raw" / "participant_001" / "device-a" / "s2.json.gz"
+            third = root / "raw" / "participant_002" / "device-b" / "s3.json.gz"
+            write_gzip_json(
+                first,
+                {
+                    "session_id": "s1",
+                    "vehicle_type": "bus",
+                    "phone_position": "hand",
+                    "trimmed_start_ms": 1000,
+                    "trimmed_end_ms": 61000,
+                    "uploaded_at_ms": 100000,
+                    "samples": [{"ts": 1000}, {"ts": 61000}],
+                },
+            )
+            write_gzip_json(
+                second,
+                {
+                    "session_id": "s2",
+                    "vehicle_type": "train",
+                    "phone_position": "pocket",
+                    "trimmed_start_ms": 2000,
+                    "trimmed_end_ms": 122000,
+                    "uploaded_at_ms": 200000,
+                    "samples": [{"ts": 2000}, {"ts": 122000}],
+                },
+            )
+            write_gzip_json(
+                third,
+                {
+                    "session_id": "s3",
+                    "vehicle_type": "bus",
+                    "phone_position": "bag",
+                    "samples": [{"ts": 0}, {"ts": 30000}],
+                },
+            )
+            (third.with_suffix(".gz.metadata.json")).write_text(
+                json.dumps(
+                    {
+                        "participant_id": "participant_002",
+                        "trimmed_start_ms": 0,
+                        "trimmed_end_ms": 30000,
+                        "sample_count": 4,
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            report = report_downloaded_sessions.build_report(root)
+
+        self.assertEqual(len(report["sessions"]), 3)
+        self.assertIn(["participant_001", "1", "1", "2"], report["mode_count_rows"])
+        self.assertIn(["participant_002", "1", "", "1"], report["mode_count_rows"])
+        self.assertIn(
+            ["participant_001", "1:00", "2:00", "3:00"],
+            report["duration_rows"],
+        )
+        self.assertIn(
+            ["participant_002", "0:30", "", "0:30"],
+            report["duration_rows"],
+        )
+        self.assertIn(["bus", "2", "2", "1:30", "6"], report["mode_rows"])
+
+    def test_render_report_includes_requested_section_titles(self):
+        report = {
+            "summary_rows": [("Payload files read", "0")],
+            "mode_count_rows": [["Participant", "Total"]],
+            "duration_rows": [["Participant", "Total"]],
+            "participant_rows": [["Participant", "Sessions"]],
+            "mode_rows": [["Mode", "Sessions"]],
+            "phone_position_rows": [["Phone position", "Sessions"]],
+            "errors": [],
+        }
+
+        rendered = report_downloaded_sessions.render_report(report)
+
+        self.assertIn("Transport Mode Count vs Participants", rendered)
+        self.assertIn("Total Uploaded Session Duration vs Participants", rendered)
+
+
+def write_gzip_json(path, payload):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(path, "wt", encoding="utf-8") as stream:
+        json.dump(payload, stream)
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -60,6 +60,20 @@ Use the left and right arrow keys to move between sessions. The viewer plots
 the magnitude of xyz sensor groups with `sqrt(x^2 + y^2 + z^2)` and plots
 single-value sensors, such as pressure, directly.
 
+Display local summary tables for downloaded sessions in `output-dir`:
+
+```powershell
+python report_downloaded_sessions.py
+```
+
+The report includes transport-mode counts by participant, uploaded session
+duration by participant, participant totals, mode totals, phone-position totals,
+and any payload read/parse errors. A directory can also be supplied explicitly:
+
+```powershell
+python report_downloaded_sessions.py D:/us-tmd/downloaded_sessions
+```
+
 ## Tests
 
 Run the local unit tests with:
