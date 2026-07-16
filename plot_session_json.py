@@ -366,7 +366,13 @@ class SessionPlotBrowser:
         if self.updating_controls:
             return
         participant = self.participant_var.get()
-        self.update_session_dropdown(participant)
+        participant_records = self.participant_records.get(participant, [])
+        if not participant_records:
+            self.update_session_dropdown(participant)
+            return
+
+        self.index = self.records.index(participant_records[0])
+        self.render()
 
     def on_session_selected(self, _event=None):
         if self.updating_controls:

@@ -113,7 +113,7 @@ class PlotSessionJsonTests(unittest.TestCase):
             "abcdef12 | train | pocket",
         )
 
-    def test_participant_selection_does_not_render_until_session_is_selected(self):
+    def test_participant_selection_renders_first_session_for_participant(self):
         records = [
             plot_session_json.SessionRecord(
                 path=Path("first.json.gz"),
@@ -144,19 +144,13 @@ class PlotSessionJsonTests(unittest.TestCase):
         browser.participant_var.set("participant_002")
         browser.on_participant_selected()
 
-        self.assertEqual(browser.index, 0)
-        self.assertEqual(browser.canvas.draw_count, initial_draw_count)
+        self.assertEqual(browser.index, 1)
+        self.assertGreater(browser.canvas.draw_count, initial_draw_count)
         self.assertEqual(
             browser.session_combo.values,
             ["second-s | train | pocket"],
         )
-        self.assertEqual(browser.session_var.get(), "")
-
-        browser.session_combo.current(0)
-        browser.on_session_selected()
-
-        self.assertEqual(browser.index, 1)
-        self.assertGreater(browser.canvas.draw_count, initial_draw_count)
+        self.assertEqual(browser.session_var.get(), "second-s | train | pocket")
 
 
 class FakeTkModule:
