@@ -26,6 +26,7 @@ class SessionInfo:
     sample_count: int
     uploaded_at_ms: int | None
     file_size_bytes: int
+    payload_decoded: bool
 
 
 def main(argv=None):
@@ -47,17 +48,25 @@ def main(argv=None):
         default=DEFAULT_CONFIG_FILE,
         help=f"Session config JSON file. Defaults to {DEFAULT_CONFIG_FILE.name}.",
     )
+    parser.add_argument(
+        "--scan-payloads",
+        action="store_true",
+        help=(
+            "Decode every payload to fill metadata absent from sidecars. This is "
+            "slower and uses memory proportional to the largest session."
+        ),
+    )
     args = parser.parse_args(argv)
 
     config = read_config(args.config)
     directory = args.directory or configured_output_dir(config)
-    report = build_report(directory)
+    report = build_report(directory, scan_payloads=args.scan_payloads)
     print(render_report(report))
 
 
-def build_report(directory):
+def build_report(directory, scan_payloads=False):
     root = Path(directory).expanduser()
-    sessions, errors = load_sessions(root)
+    sessions, errors = load_sessions(root, scan_payloads=scan_payloads)
     return {
         "root": root,
         "sessions": sessions,
@@ -72,12 +81,14 @@ def build_report(directory):
     }
 
 
-def load_sessions(root):
+def load_sessions(root, scan_payloads=False):
     sessions = []
     errors = []
     for path in list_session_files(root):
         try:
-            sessions.append(load_session_info(path))
+            sessions.append(
+                load_session_info(path, scan_payload=scan_payloads)
+            )
         except Exception as exc:
             errors.append({"path": str(path), "error": str(exc)})
     return sessions, errors
@@ -105,11 +116,12 @@ def is_payload_file(path):
     return path.is_file() and not name.endswith(".metadata.json") and not name.startswith(".")
 
 
-def load_session_info(path):
-    payload = load_json(path)
+def load_session_info(path, scan_payload=False):
+    metadata = load_sidecar_metadata(path)
+    payload_decoded = scan_payload or not metadata
+    payload = load_json(path) if payload_decoded else {}
     if not isinstance(payload, dict):
         raise ValueError("payload JSON must be an object")
-    metadata = load_sidecar_metadata(path)
     samples = payload.get("samples")
     if not isinstance(samples, list):
         samples = []
@@ -135,6 +147,7 @@ def load_session_info(path):
             first_value(payload, metadata, "uploaded_at_ms")
         ),
         file_size_bytes=Path(path).stat().st_size,
+        payload_decoded=payload_decoded,
     )
 
 
@@ -240,7 +253,11 @@ def summary_rows(root, sessions, errors):
     total_duration = sum_duration(session.duration_seconds for session in sessions)
     return [
         ("Output directory", str(root)),
-        ("Payload files read", str(len(sessions))),
+        ("Session files indexed", str(len(sessions))),
+        (
+            "Payloads decoded",
+            str(sum(session.payload_decoded for session in sessions)),
+        ),
         ("Read/parse errors", str(len(errors))),
         ("Participants", str(len({session.participant_id for session in sessions}))),
         ("Devices", str(len({session.device_id for session in sessions}))),

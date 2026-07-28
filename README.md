@@ -65,6 +65,15 @@ transport mode, and phone position. The viewer plots the magnitude of xyz
 sensor groups with `sqrt(x^2 + y^2 + z^2)` and plots single-value sensors, such
 as pressure, directly.
 
+Startup indexes the small `.metadata.json` sidecars and does not decode every
+sensor payload. Only the currently displayed session is loaded into memory. If
+older or externally-created files have incomplete sidecars, use
+`--scan-payloads` to restore the slower full-payload metadata scan:
+
+```powershell
+python plot_session_json.py --scan-payloads
+```
+
 Display local summary tables for downloaded sessions in `output-dir`:
 
 ```powershell
@@ -79,6 +88,20 @@ supplied explicitly:
 ```powershell
 python report_downloaded_sessions.py D:/us-tmd/downloaded_sessions
 ```
+
+By default, sessions with downloaded `.metadata.json` sidecars are summarized
+without decoding their large sensor arrays. Sessions without sidecars still fall
+back to payload decoding. Fields absent from a sidecar (for example,
+`phone_position` in older downloads) are reported as `unknown`. Use
+`--scan-payloads` when those fields are required:
+
+```powershell
+python report_downloaded_sessions.py --scan-payloads
+```
+
+That compatibility mode decodes files sequentially. It does not retain all
+payloads, but its runtime scales with the full compressed dataset and peak
+memory scales with the largest individual session.
 
 ## Tests
 

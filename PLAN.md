@@ -12,3 +12,4 @@
 - Implemented shared `session-download.json` config loading.
 - Implemented `download_sessions.py`, `inspect_session_stats.py`, `plot_session_json.py`, and `report_downloaded_sessions.py`.
 - Added unit tests for config dispatch, DynamoDB session filtering/stat summaries, recursive file discovery, gzipped payload loading, xyz magnitude series generation, and downloaded session report aggregation.
+- Changed plot startup and downloaded-session reporting to use the small metadata sidecars by default, avoiding an eager full-dataset decompression pass. Full payload metadata scanning remains available with `--scan-payloads`.

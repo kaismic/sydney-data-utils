@@ -52,6 +52,14 @@ def main(argv=None):
         default=DEFAULT_CONFIG_FILE,
         help=f"Session config JSON file. Defaults to {DEFAULT_CONFIG_FILE.name}.",
     )
+    parser.add_argument(
+        "--scan-payloads",
+        action="store_true",
+        help=(
+            "Decode every payload before opening the viewer to populate dropdown "
+            "metadata missing from sidecars. This can be slow."
+        ),
+    )
     args = parser.parse_args(argv)
 
     config = read_config(args.config)
@@ -60,7 +68,7 @@ def main(argv=None):
     if not files:
         raise SystemExit(f"No .json.gz files found under {directory}")
 
-    run_browser(files)
+    run_browser(files, scan_payloads=args.scan_payloads)
 
 
 def list_session_files(directory):
@@ -68,16 +76,18 @@ def list_session_files(directory):
     return sorted(path for path in root.rglob("*.json.gz") if path.is_file())
 
 
-def build_session_records(files):
+def build_session_records(files, scan_payloads=False):
     records = []
     for path in files:
-        try:
-            payload = load_payload(path)
-            if not isinstance(payload, dict):
-                payload = {}
-        except Exception:
-            payload = {}
         metadata = load_sidecar_metadata(path)
+        payload = {}
+        if scan_payloads:
+            try:
+                payload = load_payload(path)
+                if not isinstance(payload, dict):
+                    payload = {}
+            except Exception:
+                payload = {}
         records.append(session_record_for(path, payload, metadata))
     return records
 
@@ -257,7 +267,7 @@ def unique_labels(records, label_fn):
     return labels
 
 
-def run_browser(files):
+def run_browser(files, scan_payloads=False):
     try:
         import tkinter as tk
         from tkinter import ttk
@@ -270,7 +280,7 @@ def run_browser(files):
         ) from exc
 
     browser = SessionPlotBrowser(
-        records=build_session_records(files),
+        records=build_session_records(files, scan_payloads=scan_payloads),
         tk=tk,
         ttk=ttk,
         figure_cls=Figure,

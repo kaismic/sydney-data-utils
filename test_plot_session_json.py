@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 MODULE_DIR = Path(__file__).resolve().parent
@@ -68,6 +69,55 @@ class PlotSessionJsonTests(unittest.TestCase):
                 json.dump(payload, f)
 
             self.assertEqual(plot_session_json.load_payload(path), payload)
+
+    def test_build_session_records_uses_sidecars_without_loading_payloads(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "raw" / "participant_001" / "device-a" / "session.json.gz"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"payload is deliberately not read")
+            path.with_suffix(".gz.metadata.json").write_text(
+                json.dumps(
+                    {
+                        "session_id": "session-1",
+                        "participant_id": "participant_001",
+                        "vehicle_type": "bus",
+                        "started_at_ms": 1000,
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            with mock.patch.object(
+                plot_session_json,
+                "load_payload",
+                side_effect=AssertionError("payload should not be loaded at startup"),
+            ):
+                records = plot_session_json.build_session_records([path])
+
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0].session_id, "session-1")
+        self.assertEqual(records[0].vehicle_type, "bus")
+
+    def test_build_session_records_can_scan_payloads_on_request(self):
+        path = Path("raw/participant_001/device-a/session.json.gz")
+        payload = {
+            "session_id": "payload-session",
+            "vehicle_type": "train",
+            "phone_position": "pocket",
+        }
+        with mock.patch.object(
+            plot_session_json,
+            "load_payload",
+            return_value=payload,
+        ) as load_payload:
+            records = plot_session_json.build_session_records(
+                [path],
+                scan_payloads=True,
+            )
+
+        load_payload.assert_called_once_with(path)
+        self.assertEqual(records[0].session_id, "payload-session")
+        self.assertEqual(records[0].phone_position, "pocket")
 
     def test_session_title_includes_participant_and_start_time(self):
         with tempfile.TemporaryDirectory() as tmp_dir:

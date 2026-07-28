@@ -4,6 +4,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 MODULE_DIR = Path(__file__).resolve().parent
@@ -77,6 +78,8 @@ class ReportDownloadedSessionsTests(unittest.TestCase):
                 json.dumps(
                     {
                         "participant_id": "participant_002",
+                        "vehicle_type": "bus",
+                        "phone_position": "bag",
                         "trimmed_start_ms": 0,
                         "trimmed_end_ms": 30000,
                         "sample_count": 4,
@@ -102,6 +105,60 @@ class ReportDownloadedSessionsTests(unittest.TestCase):
         self.assertIn(["Total", "1:30", "2:00", "3:30"], report["duration_rows"])
         self.assertIn(["bus", "2", "2", "1:30", "6"], report["mode_rows"])
         self.assertIn(["Total", "3", "2", "3:30", "8"], report["mode_rows"])
+
+    def test_load_session_info_uses_sidecar_without_decoding_payload(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "raw" / "participant_001" / "device-a" / "s1.json.gz"
+            write_gzip_json(path, {"samples": [{"ts": 1}]})
+            path.with_suffix(".gz.metadata.json").write_text(
+                json.dumps(
+                    {
+                        "session_id": "s1",
+                        "participant_id": "participant_001",
+                        "device_uuid": "device-a",
+                        "vehicle_type": "bus",
+                        "trimmed_start_ms": 1000,
+                        "trimmed_end_ms": 31000,
+                        "sample_count": 1234,
+                        "uploaded_at_ms": 40000,
+                    }
+                ),
+                encoding="utf-8",
+            )
+
+            with mock.patch.object(
+                report_downloaded_sessions,
+                "load_json",
+                side_effect=AssertionError("payload should not be decoded"),
+            ):
+                session = report_downloaded_sessions.load_session_info(path)
+
+        self.assertFalse(session.payload_decoded)
+        self.assertEqual(session.duration_seconds, 30)
+        self.assertEqual(session.sample_count, 1234)
+
+    def test_scan_payloads_can_fill_fields_missing_from_sidecar(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "raw" / "participant_001" / "device-a" / "s1.json.gz"
+            write_gzip_json(
+                path,
+                {
+                    "phone_position": "hand",
+                    "samples": [{"ts": 1000}, {"ts": 2000}],
+                },
+            )
+            path.with_suffix(".gz.metadata.json").write_text(
+                json.dumps({"session_id": "s1"}),
+                encoding="utf-8",
+            )
+
+            session = report_downloaded_sessions.load_session_info(
+                path,
+                scan_payload=True,
+            )
+
+        self.assertTrue(session.payload_decoded)
+        self.assertEqual(session.phone_position, "hand")
 
     def test_render_report_includes_requested_section_titles(self):
         report = {
