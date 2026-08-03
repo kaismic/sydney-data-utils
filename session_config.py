@@ -51,5 +51,12 @@ def configured_output_dir(config):
     return Path(config_value(config, "output-dir", DEFAULT_OUTPUT_DIR))
 
 
+def configured_catalog_file(config, output_dir=None):
+    output_dir = Path(output_dir or configured_output_dir(config))
+    return Path(
+        config_value(config, "catalog-file", output_dir / ".session_catalog.sqlite3")
+    )
+
+
 def configured_table(config):
     return config_value(config, "table", DEFAULT_TABLE)

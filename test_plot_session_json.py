@@ -11,6 +11,7 @@ MODULE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(MODULE_DIR))
 
 import plot_session_json
+import session_catalog
 
 
 class PlotSessionJsonTests(unittest.TestCase):
@@ -118,6 +119,47 @@ class PlotSessionJsonTests(unittest.TestCase):
         load_payload.assert_called_once_with(path)
         self.assertEqual(records[0].session_id, "payload-session")
         self.assertEqual(records[0].phone_position, "pocket")
+
+    def test_build_catalog_records_does_not_read_sidecars(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            payload_path = root / "raw" / "participant_001" / "device-a" / "session.json.gz"
+            payload_path.parent.mkdir(parents=True)
+            payload_path.write_bytes(b"payload")
+            catalog_file = root / "catalog.sqlite3"
+            item = {
+                "session_id": "session-1",
+                "participant_id": "participant_001",
+                "vehicle_type": "bus",
+                "phone_position": "hand",
+                "started_at_ms": 1000,
+                "s3_key": "raw/participant_001/device-a/session.json.gz",
+                "status": "received",
+            }
+            with session_catalog.connect(catalog_file) as catalog:
+                session_catalog.upsert_sessions(catalog, [item])
+                session_catalog.record_download(
+                    catalog,
+                    "session-1",
+                    {
+                        "payload_path": str(payload_path),
+                        "metadata_path": None,
+                        "json_path": None,
+                    },
+                    root,
+                )
+
+            with mock.patch.object(
+                plot_session_json,
+                "load_sidecar_metadata",
+                side_effect=AssertionError("sidecar should not be read"),
+            ):
+                records = plot_session_json.build_catalog_session_records(
+                    catalog_file, root
+                )
+
+        self.assertEqual(records[0].session_id, "session-1")
+        self.assertEqual(records[0].vehicle_type, "bus")
 
     def test_session_title_includes_participant_and_start_time(self):
         with tempfile.TemporaryDirectory() as tmp_dir:

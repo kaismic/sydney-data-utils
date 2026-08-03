@@ -4,7 +4,14 @@ import sys
 from pathlib import Path
 
 import query_sessions
-from session_config import DEFAULT_CONFIG_FILE, configured_table, read_config
+import session_catalog
+from session_config import (
+    DEFAULT_CONFIG_FILE,
+    configured_catalog_file,
+    configured_output_dir,
+    configured_table,
+    read_config,
+)
 
 try:
     from botocore.exceptions import MissingDependencyException
@@ -15,7 +22,7 @@ except ModuleNotFoundError:
 
 def main(argv=None):
     parser = argparse.ArgumentParser(
-        description="Inspect uploaded session stats from DynamoDB without downloading payloads."
+        description="Inspect uploaded session stats from the local session catalogue."
     )
     parser.add_argument(
         "config_file",
@@ -29,14 +36,32 @@ def main(argv=None):
         action="store_true",
         help="Print all received session metadata rows instead of participant stats.",
     )
+    parser.add_argument(
+        "--remote",
+        action="store_true",
+        help="Query DynamoDB instead of the local SQLite catalogue.",
+    )
     args = parser.parse_args(argv)
 
     config = read_config(args.config_file)
-    table = query_sessions.dynamodb_table(configured_table(config))
-    if args.list_sessions:
-        result = query_sessions.list_received_sessions(table)
+    if args.remote:
+        table = query_sessions.dynamodb_table(configured_table(config))
+        sessions = query_sessions.list_received_sessions(table)
     else:
-        result = query_sessions.list_participant_upload_stats(table)
+        output_dir = configured_output_dir(config)
+        catalog_file = configured_catalog_file(config, output_dir)
+        if not catalog_file.exists():
+            raise SystemExit(
+                f"Session catalogue not found: {catalog_file}. "
+                "Run download_sessions.py or rebuild_session_catalog.py first."
+            )
+        with session_catalog.connect(catalog_file) as catalog:
+            sessions = session_catalog.session_items(catalog)
+    result = (
+        sessions
+        if args.list_sessions
+        else query_sessions.participant_upload_stats(sessions)
+    )
 
     print(json.dumps(result, indent=2, default=str))
 

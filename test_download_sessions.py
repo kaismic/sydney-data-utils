@@ -38,6 +38,7 @@ class DownloadSessionsConfigTests(unittest.TestCase):
             since_ms=123,
             decompress=True,
             overwrite=True,
+            catalog_file=Path("downloads") / ".session_catalog.sqlite3",
         )
 
     def test_download_s3_key_config_calls_existing_single_download_behavior(self):

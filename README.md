@@ -16,12 +16,19 @@ Expected keys:
   "bucket": "transport-data-sessions-...",
   "table": "TransportSessions",
   "sync-new": true,
-  "output-dir": "D:/us-tmd/downloaded_sessions"
+  "output-dir": "D:/us-tmd/downloaded_sessions",
+  "catalog-file": "D:/us-tmd/downloaded_sessions/.session_catalog.sqlite3"
 }
 ```
 
 Optional keys include `download-s3-key`, `checkpoint-file`, `since-ms`,
-`decompress`, and `overwrite`.
+`catalog-file`, `decompress`, and `overwrite`. If `catalog-file` is omitted, it
+defaults to `.session_catalog.sqlite3` inside `output-dir`.
+
+The catalogue stores remote session metadata separately from local payload
+download state. It is the primary index for the inspection, plotting, and
+reporting scripts. Metadata sidecars are still written for portability and
+recovery.
 
 ## Scripts
 
@@ -31,8 +38,8 @@ Download new uploaded session payloads:
 python download_sessions.py
 ```
 
-Inspect participant upload counts and latest upload details from DynamoDB
-without downloading payloads:
+Inspect participant upload counts and latest upload details from the local
+catalogue:
 
 ```powershell
 python inspect_session_stats.py
@@ -42,6 +49,19 @@ Print received session metadata rows instead:
 
 ```powershell
 python inspect_session_stats.py --list-sessions
+```
+
+Use `--remote` to query the DynamoDB `received-sync-index` instead:
+
+```powershell
+python inspect_session_stats.py --remote
+```
+
+For an existing download directory, build or repair the catalogue once from
+the metadata sidecars:
+
+```powershell
+python rebuild_session_catalog.py
 ```
 
 Browse downloaded `.json.gz` payloads recursively as line charts:
@@ -65,10 +85,10 @@ transport mode, and phone position. The viewer plots the magnitude of xyz
 sensor groups with `sqrt(x^2 + y^2 + z^2)` and plots single-value sensors, such
 as pressure, directly.
 
-Startup indexes the small `.metadata.json` sidecars and does not decode every
-sensor payload. Only the currently displayed session is loaded into memory. If
-older or externally-created files have incomplete sidecars, use
-`--scan-payloads` to restore the slower full-payload metadata scan:
+Startup reads the SQLite catalogue rather than recursively traversing payloads
+or opening one sidecar per session. Only the currently displayed session is
+loaded into memory. If no catalogue exists, the viewer retains its legacy
+sidecar fallback. Use `--scan-payloads` to fill metadata from the payloads:
 
 ```powershell
 python plot_session_json.py --scan-payloads
@@ -89,11 +109,11 @@ supplied explicitly:
 python report_downloaded_sessions.py D:/us-tmd/downloaded_sessions
 ```
 
-By default, sessions with downloaded `.metadata.json` sidecars are summarized
-without decoding their large sensor arrays. Sessions without sidecars still fall
-back to payload decoding. Fields absent from a sidecar (for example,
-`phone_position` in older downloads) are reported as `unknown`. Use
-`--scan-payloads` when those fields are required:
+By default, downloaded sessions are summarized from the SQLite catalogue
+without decoding their large sensor arrays. When no catalogue exists, the
+legacy sidecar and payload fallbacks remain available. Fields absent from old
+metadata are reported as `unknown`. Use `--scan-payloads` when those fields are
+required:
 
 ```powershell
 python report_downloaded_sessions.py --scan-payloads
@@ -102,6 +122,15 @@ python report_downloaded_sessions.py --scan-payloads
 That compatibility mode decodes files sequentially. It does not retain all
 payloads, but its runtime scales with the full compressed dataset and peak
 memory scales with the largest individual session.
+
+## Synchronization requirements
+
+The server must be deployed with `received-sync-index`, and existing received
+rows must be backfilled once as described in the collector server README. A
+legacy timestamp checkpoint is intentionally ignored on the first catalogue
+sync so all indexed metadata is captured. Subsequent runs query only rows after
+the composite server confirmation cursor. Failed S3 payload downloads remain in
+the catalogue and are retried without re-reading old DynamoDB rows.
 
 ## Tests
 

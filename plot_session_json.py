@@ -8,7 +8,13 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from session_config import DEFAULT_CONFIG_FILE, configured_output_dir, read_config
+import session_catalog
+from session_config import (
+    DEFAULT_CONFIG_FILE,
+    configured_catalog_file,
+    configured_output_dir,
+    read_config,
+)
 
 
 SENSOR_GROUPS = (
@@ -64,11 +70,22 @@ def main(argv=None):
 
     config = read_config(args.config)
     directory = args.directory or configured_output_dir(config)
-    files = list_session_files(directory)
-    if not files:
+    catalog_file = configured_catalog_file(config, directory)
+    if catalog_file.exists():
+        records = build_catalog_session_records(
+            catalog_file,
+            directory,
+            scan_payloads=args.scan_payloads,
+        )
+    else:
+        records = build_session_records(
+            list_session_files(directory),
+            scan_payloads=args.scan_payloads,
+        )
+    if not records:
         raise SystemExit(f"No .json.gz files found under {directory}")
 
-    run_browser(files, scan_payloads=args.scan_payloads)
+    run_browser(records)
 
 
 def list_session_files(directory):
@@ -80,6 +97,24 @@ def build_session_records(files, scan_payloads=False):
     records = []
     for path in files:
         metadata = load_sidecar_metadata(path)
+        payload = {}
+        if scan_payloads:
+            try:
+                payload = load_payload(path)
+                if not isinstance(payload, dict):
+                    payload = {}
+            except Exception:
+                payload = {}
+        records.append(session_record_for(path, payload, metadata))
+    return records
+
+
+def build_catalog_session_records(catalog_file, output_dir, scan_payloads=False):
+    with session_catalog.connect(catalog_file) as catalog:
+        rows = session_catalog.downloaded_session_rows(catalog, output_dir)
+    records = []
+    for metadata in rows:
+        path = Path(metadata["_payload_path"])
         payload = {}
         if scan_payloads:
             try:
@@ -242,6 +277,17 @@ def session_title(payload, path):
     return " | ".join(value for value in details if value)
 
 
+def session_title_for_record(payload, record):
+    details = [
+        str(payload.get("session_id") or record.session_id),
+        record.participant_id,
+        f"start: {format_timestamp(record.started_at_ms)}",
+        normalized_text(payload.get("vehicle_type") or record.vehicle_type),
+        normalized_text(payload.get("phone_position") or record.phone_position),
+    ]
+    return " | ".join(value for value in details if value)
+
+
 def format_timestamp(timestamp_ms):
     if timestamp_ms is None:
         return UNKNOWN
@@ -267,7 +313,7 @@ def unique_labels(records, label_fn):
     return labels
 
 
-def run_browser(files, scan_payloads=False):
+def run_browser(records):
     try:
         import tkinter as tk
         from tkinter import ttk
@@ -280,7 +326,7 @@ def run_browser(files, scan_payloads=False):
         ) from exc
 
     browser = SessionPlotBrowser(
-        records=build_session_records(files, scan_payloads=scan_payloads),
+        records=records,
         tk=tk,
         ttk=ttk,
         figure_cls=Figure,
@@ -438,7 +484,7 @@ class SessionPlotBrowser:
             samples = payload.get("samples")
             series = prepare_series(samples)
             axes = self.figure.subplots(len(SENSOR_GROUPS), 1, sharex=True)
-            self.figure.suptitle(session_title(payload, path))
+            self.figure.suptitle(session_title_for_record(payload, record))
             for axis, item in zip(axes, series):
                 plot_series(axis, item)
             axes[-1].set_xlabel("Time since first sample (seconds)")

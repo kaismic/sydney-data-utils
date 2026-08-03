@@ -7,7 +7,13 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-from session_config import DEFAULT_CONFIG_FILE, configured_output_dir, read_config
+import session_catalog
+from session_config import (
+    DEFAULT_CONFIG_FILE,
+    configured_catalog_file,
+    configured_output_dir,
+    read_config,
+)
 
 
 PARTICIPANT_ID_PATTERN = re.compile(r"^participant_\d{3}$")
@@ -60,13 +66,23 @@ def main(argv=None):
 
     config = read_config(args.config)
     directory = args.directory or configured_output_dir(config)
-    report = build_report(directory, scan_payloads=args.scan_payloads)
+    catalog_file = configured_catalog_file(config, directory)
+    report = build_report(
+        directory,
+        scan_payloads=args.scan_payloads,
+        catalog_file=catalog_file if catalog_file.exists() else None,
+    )
     print(render_report(report))
 
 
-def build_report(directory, scan_payloads=False):
+def build_report(directory, scan_payloads=False, catalog_file=None):
     root = Path(directory).expanduser()
-    sessions, errors = load_sessions(root, scan_payloads=scan_payloads)
+    if catalog_file:
+        sessions, errors = load_catalog_sessions(
+            root, catalog_file, scan_payloads=scan_payloads
+        )
+    else:
+        sessions, errors = load_sessions(root, scan_payloads=scan_payloads)
     return {
         "root": root,
         "sessions": sessions,
@@ -88,6 +104,26 @@ def load_sessions(root, scan_payloads=False):
         try:
             sessions.append(
                 load_session_info(path, scan_payload=scan_payloads)
+            )
+        except Exception as exc:
+            errors.append({"path": str(path), "error": str(exc)})
+    return sessions, errors
+
+
+def load_catalog_sessions(root, catalog_file, scan_payloads=False):
+    sessions = []
+    errors = []
+    with session_catalog.connect(catalog_file) as catalog:
+        rows = session_catalog.downloaded_session_rows(catalog, root)
+    for metadata in rows:
+        path = Path(metadata["_payload_path"])
+        try:
+            sessions.append(
+                load_session_info(
+                    path,
+                    scan_payload=scan_payloads,
+                    metadata=metadata,
+                )
             )
         except Exception as exc:
             errors.append({"path": str(path), "error": str(exc)})
@@ -116,8 +152,8 @@ def is_payload_file(path):
     return path.is_file() and not name.endswith(".metadata.json") and not name.startswith(".")
 
 
-def load_session_info(path, scan_payload=False):
-    metadata = load_sidecar_metadata(path)
+def load_session_info(path, scan_payload=False, metadata=None):
+    metadata = load_sidecar_metadata(path) if metadata is None else metadata
     payload_decoded = scan_payload or not metadata
     payload = load_json(path) if payload_decoded else {}
     if not isinstance(payload, dict):
@@ -146,7 +182,7 @@ def load_session_info(path, scan_payload=False):
         uploaded_at_ms=integer_or_none(
             first_value(payload, metadata, "uploaded_at_ms")
         ),
-        file_size_bytes=Path(path).stat().st_size,
+        file_size_bytes=metadata_file_size(metadata, path),
         payload_decoded=payload_decoded,
     )
 
@@ -247,6 +283,11 @@ def integer_or_none(value):
         return int(value)
     except (TypeError, ValueError):
         return None
+
+
+def metadata_file_size(metadata, path):
+    value = integer_or_none(metadata.get("_file_size_bytes"))
+    return value if value is not None else Path(path).stat().st_size
 
 
 def summary_rows(root, sessions, errors):

@@ -11,6 +11,7 @@ MODULE_DIR = Path(__file__).resolve().parent
 sys.path.insert(0, str(MODULE_DIR))
 
 import report_downloaded_sessions
+import session_catalog
 
 
 class ReportDownloadedSessionsTests(unittest.TestCase):
@@ -159,6 +160,51 @@ class ReportDownloadedSessionsTests(unittest.TestCase):
 
         self.assertTrue(session.payload_decoded)
         self.assertEqual(session.phone_position, "hand")
+
+    def test_catalog_report_does_not_read_sidecars(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            path = root / "raw" / "participant_001" / "device-a" / "s1.json.gz"
+            path.parent.mkdir(parents=True)
+            path.write_bytes(b"payload")
+            catalog_file = root / "catalog.sqlite3"
+            item = {
+                "session_id": "s1",
+                "participant_id": "participant_001",
+                "device_uuid": "device-a",
+                "vehicle_type": "bus",
+                "phone_position": "hand",
+                "trimmed_start_ms": 1000,
+                "trimmed_end_ms": 31000,
+                "sample_count": 10,
+                "uploaded_at_ms": 40000,
+                "s3_key": "raw/participant_001/device-a/s1.json.gz",
+                "status": "received",
+            }
+            with session_catalog.connect(catalog_file) as catalog:
+                session_catalog.upsert_sessions(catalog, [item])
+                session_catalog.record_download(
+                    catalog,
+                    "s1",
+                    {
+                        "payload_path": str(path),
+                        "metadata_path": None,
+                        "json_path": None,
+                    },
+                    root,
+                )
+
+            with mock.patch.object(
+                report_downloaded_sessions,
+                "load_sidecar_metadata",
+                side_effect=AssertionError("sidecar should not be read"),
+            ):
+                report = report_downloaded_sessions.build_report(
+                    root, catalog_file=catalog_file
+                )
+
+        self.assertEqual(len(report["sessions"]), 1)
+        self.assertEqual(report["sessions"][0].sample_count, 10)
 
     def test_render_report_includes_requested_section_titles(self):
         report = {

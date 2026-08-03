@@ -7,12 +7,13 @@ import sys
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
+import session_catalog
 from session_config import DEFAULT_CONFIG_FILE, configured_table, read_config
 
 try:
-    from boto3.dynamodb.conditions import Attr
+    from boto3.dynamodb.conditions import Key
 except ModuleNotFoundError:
-    Attr = None
+    Key = None
 
 try:
     from botocore.exceptions import MissingDependencyException
@@ -23,6 +24,9 @@ except ModuleNotFoundError:
 
 PARTICIPANT_ID_PATTERN = re.compile(r"^participant_\d{3}$")
 SYNC_CHECKPOINT_FILTER = PARTICIPANT_ID_PATTERN.pattern
+SYNC_INDEX_NAME = "received-sync-index"
+SYNC_PARTITION = "received"
+SYNC_CHECKPOINT_VERSION = 2
 
 
 class _MissingAwsDependency(RuntimeError):
@@ -111,57 +115,82 @@ def sync_new_sessions(
     since_ms,
     decompress,
     overwrite,
+    catalog_file=None,
 ):
     output_dir.mkdir(parents=True, exist_ok=True)
+    catalog_file = Path(catalog_file or session_catalog.default_catalog_path(output_dir))
+    catalog_was_present = catalog_file.exists()
     checkpoint = read_checkpoint(checkpoint_file)
-    last_uploaded_at_ms = checkpoint_uploaded_at_ms(checkpoint, since_ms)
+    if not catalog_was_present:
+        checkpoint = {}
+    last_sync_key = checkpoint_sync_key(
+        checkpoint,
+        since_ms,
+        source_table=table,
+        source_bucket=bucket,
+    )
 
     ddb_table = dynamodb_table(table)
-    total_s3_session_count = count_received_sessions(ddb_table)
-    new_sessions = list_received_sessions(
+    discovered_sessions = query_received_sessions(
         ddb_table,
-        uploaded_after_ms=last_uploaded_at_ms,
+        after_sync_key=last_sync_key,
     )
-    new_sessions.sort(key=lambda item: int(item["uploaded_at_ms"]))
+    new_sessions = allowed_sync_sessions(discovered_sessions)
 
-    s3 = s3_client()
-    downloaded = []
-    failures = []
-    for item in new_sessions:
-        try:
-            result = download_session(
-                s3=s3,
-                bucket=bucket,
-                item=item,
-                output_dir=output_dir,
-                decompress=decompress,
-                overwrite=overwrite,
-            )
-            if result["downloaded"]:
-                downloaded.append(result)
-        except Exception as exc:
-            failures.append(
+    with session_catalog.connect(catalog_file) as catalog:
+        session_catalog.upsert_sessions(catalog, new_sessions)
+        pending_sessions = session_catalog.pending_download_items(catalog)
+
+        if discovered_sessions:
+            updated_sync_key = discovered_sessions[-1]["sync_key"]
+            write_checkpoint(
+                checkpoint_file,
                 {
-                    "session_id": item.get("session_id"),
-                    "s3_key": item.get("s3_key"),
-                    "error": str(exc),
-                }
+                    "version": SYNC_CHECKPOINT_VERSION,
+                    "last_sync_key": updated_sync_key,
+                    "source_table": table,
+                    "source_bucket": bucket,
+                    "participant_id_pattern": SYNC_CHECKPOINT_FILTER,
+                    "source_index": SYNC_INDEX_NAME,
+                },
             )
 
-    if new_sessions and not failures:
-        updated_checkpoint_ms = max(int(item["uploaded_at_ms"]) for item in new_sessions)
-        write_checkpoint(
-            checkpoint_file,
-            {
-                "last_uploaded_at_ms": updated_checkpoint_ms,
-                "source_table": table,
-                "source_bucket": bucket,
-                "participant_id_pattern": SYNC_CHECKPOINT_FILTER,
-            },
-        )
+        s3 = s3_client()
+        downloaded = []
+        failures = []
+        for item in pending_sessions:
+            try:
+                result = download_session(
+                    s3=s3,
+                    bucket=bucket,
+                    item=item,
+                    output_dir=output_dir,
+                    decompress=decompress,
+                    overwrite=overwrite,
+                )
+                session_catalog.record_download(
+                    catalog, item["session_id"], result, output_dir
+                )
+                if result["downloaded"]:
+                    downloaded.append(result)
+            except Exception as exc:
+                session_catalog.record_download_failure(
+                    catalog, item["session_id"], exc
+                )
+                failures.append(
+                    {
+                        "session_id": item.get("session_id"),
+                        "s3_key": item.get("s3_key"),
+                        "error": str(exc),
+                    }
+                )
+
+        total_catalog_session_count = session_catalog.count_sessions(catalog)
 
     return {
-        "total_s3_session_count": total_s3_session_count,
+        "catalog_file": str(catalog_file),
+        "total_catalog_session_count": total_catalog_session_count,
+        "total_discovered_count": len(new_sessions),
         "total_downloaded_count": len(downloaded),
         "total_download_failure_count": len(failures),
         "failed_downloads": failures,
@@ -169,21 +198,14 @@ def sync_new_sessions(
 
 
 def count_received_sessions(table):
-    total = 0
-    scan_kwargs = {
-        "FilterExpression": received_session_filter_expression(),
-    }
-    while True:
-        response = table.scan(**scan_kwargs)
-        total += len(allowed_sync_sessions(response.get("Items", [])))
-        last_key = response.get("LastEvaluatedKey")
-        if not last_key:
-            return total
-        scan_kwargs["ExclusiveStartKey"] = last_key
+    return len(list_received_sessions(table))
 
 
 def list_participant_upload_stats(table):
-    sessions = list_received_sessions(table)
+    return participant_upload_stats(list_received_sessions(table))
+
+
+def participant_upload_stats(sessions):
     participants = {}
 
     for item in sessions:
@@ -224,47 +246,45 @@ def uploaded_at_iso(uploaded_at_ms):
     return datetime.fromtimestamp(uploaded_at_ms / 1000, tz=timezone.utc).isoformat()
 
 
-def list_received_sessions(table, uploaded_after_ms=None):
-    filter_expression = received_session_filter_expression()
-    if uploaded_after_ms is not None:
-        filter_expression = filter_expression & received_after_filter(
-            uploaded_after_ms
-        )
+def list_received_sessions(table, after_sync_key=None):
+    return allowed_sync_sessions(
+        query_received_sessions(table, after_sync_key=after_sync_key)
+    )
 
+
+def query_received_sessions(table, after_sync_key=None):
     items = []
-    scan_kwargs = {"FilterExpression": filter_expression}
+    key_condition = key("sync_partition").eq(SYNC_PARTITION)
+    if after_sync_key:
+        key_condition = key_condition & key("sync_key").gt(after_sync_key)
+    query_kwargs = {
+        "IndexName": SYNC_INDEX_NAME,
+        "KeyConditionExpression": key_condition,
+    }
     while True:
-        response = table.scan(**scan_kwargs)
-        items.extend(allowed_sync_sessions(response.get("Items", [])))
+        response = table.query(**query_kwargs)
+        items.extend(response.get("Items", []))
         last_key = response.get("LastEvaluatedKey")
         if not last_key:
             return items
-        scan_kwargs["ExclusiveStartKey"] = last_key
+        query_kwargs["ExclusiveStartKey"] = last_key
 
 
-def received_session_filter_expression():
-    return attr("status").eq("received")
+def key(name):
+    if Key is None:
+        return _NoopKey()
+    return Key(name)
 
 
-def received_after_filter(uploaded_after_ms):
-    return attr("uploaded_at_ms").gt(uploaded_after_ms)
-
-
-def attr(name):
-    if Attr is None:
-        return _NoopAttr()
-    return Attr(name)
-
-
-class _NoopAttr:
+class _NoopKey:
     def eq(self, _value):
-        return _NoopFilter()
+        return _NoopCondition()
 
     def gt(self, _value):
-        return _NoopFilter()
+        return _NoopCondition()
 
 
-class _NoopFilter:
+class _NoopCondition:
     def __and__(self, _other):
         return self
 
@@ -341,9 +361,10 @@ def read_checkpoint(path):
         return {}
     with path.open("r", encoding="utf-8") as f:
         data = json.load(f)
-    value = data.get("last_uploaded_at_ms", 0)
-    if not isinstance(value, int) or value < 0:
-        raise ValueError(f"Invalid checkpoint value in {path}")
+    if data.get("version") == SYNC_CHECKPOINT_VERSION:
+        value = data.get("last_sync_key", "")
+        if not isinstance(value, str):
+            raise ValueError(f"Invalid checkpoint value in {path}")
     return data
 
 
@@ -354,12 +375,27 @@ def write_checkpoint(path, data):
     tmp_path.replace(path)
 
 
-def checkpoint_uploaded_at_ms(checkpoint, since_ms):
+def checkpoint_sync_key(
+    checkpoint,
+    since_ms,
+    source_table=None,
+    source_bucket=None,
+):
     if since_ms is not None:
-        return since_ms
+        if since_ms < 0:
+            raise ValueError("since-ms must not be negative")
+        return f"{since_ms:013d}#"
+    if checkpoint.get("version") != SYNC_CHECKPOINT_VERSION:
+        return ""
     if checkpoint.get("participant_id_pattern") != SYNC_CHECKPOINT_FILTER:
-        return 0
-    return checkpoint.get("last_uploaded_at_ms", 0)
+        return ""
+    if checkpoint.get("source_index") != SYNC_INDEX_NAME:
+        return ""
+    if source_table is not None and checkpoint.get("source_table") != source_table:
+        return ""
+    if source_bucket is not None and checkpoint.get("source_bucket") != source_bucket:
+        return ""
+    return checkpoint.get("last_sync_key", "")
 
 
 def print_aws_dependency_error(exc):

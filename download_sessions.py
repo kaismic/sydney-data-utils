@@ -6,6 +6,7 @@ from pathlib import Path
 import query_sessions
 from session_config import (
     DEFAULT_CONFIG_FILE,
+    configured_catalog_file,
     configured_output_dir,
     configured_table,
     config_bool,
@@ -67,6 +68,7 @@ def run_from_config(config):
         since_ms=config_int(config, "since-ms"),
         decompress=config_bool(config, "decompress", default=False),
         overwrite=config_bool(config, "overwrite", default=False),
+        catalog_file=configured_catalog_file(config, output_dir),
     )
 
 
