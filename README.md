@@ -123,6 +123,20 @@ That compatibility mode decodes files sequentially. It does not retain all
 payloads, but its runtime scales with the full compressed dataset and peak
 memory scales with the largest individual session.
 
+Print the same report as LaTeX `table` and `tabular` environments:
+
+```powershell
+python report_downloaded_sessions_latex.py
+```
+
+The LaTeX report supports the same optional directory, `--config`, and
+`--scan-payloads` arguments. Its output uses only standard LaTeX table commands,
+escapes reserved characters in data, and can be redirected to a `.tex` file:
+
+```powershell
+python report_downloaded_sessions_latex.py D:/us-tmd/downloaded_sessions > session-report.tex
+```
+
 ## Synchronization requirements
 
 The server must be deployed with `received-sync-index`, and existing received
