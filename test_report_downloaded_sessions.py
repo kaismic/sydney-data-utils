@@ -48,6 +48,7 @@ class ReportDownloadedSessionsTests(unittest.TestCase):
                     "session_id": "s1",
                     "vehicle_type": "bus",
                     "phone_position": "hand",
+                    "sensor_manifest": {"barometer": {"available": True}},
                     "trimmed_start_ms": 1000,
                     "trimmed_end_ms": 61000,
                     "uploaded_at_ms": 100000,
@@ -60,6 +61,7 @@ class ReportDownloadedSessionsTests(unittest.TestCase):
                     "session_id": "s2",
                     "vehicle_type": "train",
                     "phone_position": "pocket",
+                    "sensor_manifest": {"barometer": {"available": False}},
                     "trimmed_start_ms": 2000,
                     "trimmed_end_ms": 122000,
                     "uploaded_at_ms": 200000,
@@ -81,6 +83,7 @@ class ReportDownloadedSessionsTests(unittest.TestCase):
                         "participant_id": "participant_002",
                         "vehicle_type": "bus",
                         "phone_position": "bag",
+                        "sensor_manifest": {"barometer": {"available": False}},
                         "trimmed_start_ms": 0,
                         "trimmed_end_ms": 30000,
                         "sample_count": 4,
@@ -106,6 +109,22 @@ class ReportDownloadedSessionsTests(unittest.TestCase):
         self.assertIn(["Total", "1:30", "2:00", "3:30"], report["duration_rows"])
         self.assertIn(["bus", "2", "2", "1:30", "6"], report["mode_rows"])
         self.assertIn(["Total", "3", "2", "3:30", "8"], report["mode_rows"])
+        self.assertIn(
+            ["bus", "available", "1", "1", "1:00", "2"],
+            report["mode_barometer_rows"],
+        )
+        self.assertIn(
+            ["bus", "unavailable", "1", "1", "0:30", "4"],
+            report["mode_barometer_rows"],
+        )
+        self.assertIn(
+            ["train", "unavailable", "1", "1", "2:00", "2"],
+            report["mode_barometer_rows"],
+        )
+        self.assertIn(
+            ["Total", "", "3", "2", "3:30", "8"],
+            report["mode_barometer_rows"],
+        )
 
     def test_load_session_info_uses_sidecar_without_decoding_payload(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -118,6 +137,9 @@ class ReportDownloadedSessionsTests(unittest.TestCase):
                         "participant_id": "participant_001",
                         "device_uuid": "device-a",
                         "vehicle_type": "bus",
+                        "sensor_manifest": json.dumps(
+                            {"barometer": {"available": True}}
+                        ),
                         "trimmed_start_ms": 1000,
                         "trimmed_end_ms": 31000,
                         "sample_count": 1234,
@@ -137,6 +159,7 @@ class ReportDownloadedSessionsTests(unittest.TestCase):
         self.assertFalse(session.payload_decoded)
         self.assertEqual(session.duration_seconds, 30)
         self.assertEqual(session.sample_count, 1234)
+        self.assertTrue(session.barometer_available)
 
     def test_scan_payloads_can_fill_fields_missing_from_sidecar(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -174,6 +197,7 @@ class ReportDownloadedSessionsTests(unittest.TestCase):
                 "device_uuid": "device-a",
                 "vehicle_type": "bus",
                 "phone_position": "hand",
+                "sensor_manifest": {"barometer": {"available": False}},
                 "trimmed_start_ms": 1000,
                 "trimmed_end_ms": 31000,
                 "sample_count": 10,
@@ -205,6 +229,11 @@ class ReportDownloadedSessionsTests(unittest.TestCase):
 
         self.assertEqual(len(report["sessions"]), 1)
         self.assertEqual(report["sessions"][0].sample_count, 10)
+        self.assertFalse(report["sessions"][0].barometer_available)
+        self.assertIn(
+            ["bus", "unavailable", "1", "1", "0:30", "10"],
+            report["mode_barometer_rows"],
+        )
 
     def test_render_report_includes_requested_section_titles(self):
         report = {
@@ -213,6 +242,7 @@ class ReportDownloadedSessionsTests(unittest.TestCase):
             "duration_rows": [["Participant", "Total"]],
             "participant_rows": [["Participant", "Sessions"]],
             "mode_rows": [["Mode", "Sessions"]],
+            "mode_barometer_rows": [["Mode", "Barometer availability"]],
             "phone_position_rows": [["Phone position", "Sessions"]],
             "errors": [],
         }
@@ -221,6 +251,9 @@ class ReportDownloadedSessionsTests(unittest.TestCase):
 
         self.assertIn("Transport Mode Count vs Participants", rendered)
         self.assertIn("Total Uploaded Session Duration vs Participants", rendered)
+        self.assertIn(
+            "Transport Mode Summary by Barometer Availability", rendered
+        )
 
     def test_render_table_adds_separator_before_total_row(self):
         rendered = report_downloaded_sessions.render_table(

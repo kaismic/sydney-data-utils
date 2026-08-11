@@ -42,6 +42,12 @@ SECTIONS = (
         "lrrrr",
     ),
     (
+        "Transport Mode Summary by Barometer Availability",
+        "tab:transport-mode-summary-by-barometer",
+        "mode_barometer_rows",
+        "llrrrr",
+    ),
+    (
         "Phone Position Summary",
         "tab:phone-position-summary",
         "phone_position_rows",

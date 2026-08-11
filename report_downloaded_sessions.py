@@ -27,6 +27,7 @@ class SessionInfo:
     participant_id: str
     device_id: str
     vehicle_type: str
+    barometer_available: bool | None
     phone_position: str
     duration_seconds: float | None
     sample_count: int
@@ -92,6 +93,7 @@ def build_report(directory, scan_payloads=False, catalog_file=None):
         "duration_rows": participant_duration_rows(sessions),
         "participant_rows": participant_summary_rows(sessions),
         "mode_rows": mode_summary_rows(sessions),
+        "mode_barometer_rows": mode_barometer_summary_rows(sessions),
         "phone_position_rows": phone_position_rows(sessions),
         "error_rows": error_rows(errors),
     }
@@ -174,6 +176,7 @@ def load_session_info(path, scan_payload=False, metadata=None):
         vehicle_type=normalized_text(
             first_value(payload, metadata, "vehicle_type", "transport_mode")
         ),
+        barometer_available=sensor_available(payload, metadata, "barometer"),
         phone_position=normalized_text(
             first_value(payload, metadata, "phone_position")
         ),
@@ -247,6 +250,23 @@ def normalized_text(value):
     if value is None or value == "":
         return UNKNOWN
     return str(value).strip().lower() or UNKNOWN
+
+
+def sensor_available(payload, metadata, sensor_name):
+    manifest = first_value(payload, metadata, "sensor_manifest")
+    if isinstance(manifest, str):
+        try:
+            manifest = json.loads(manifest)
+        except (TypeError, ValueError):
+            return None
+    if not isinstance(manifest, dict):
+        return None
+
+    sensor = manifest.get(sensor_name)
+    if not isinstance(sensor, dict):
+        return None
+    available = sensor.get("available")
+    return available if isinstance(available, bool) else None
 
 
 def duration_seconds(payload, metadata, samples):
@@ -421,7 +441,9 @@ def mode_summary_rows(sessions):
                 str(len(mode_sessions)),
                 str(len({session.participant_id for session in mode_sessions})),
                 format_duration(sum_duration(session.duration_seconds for session in mode_sessions)),
-                format_int(sum(session.sample_count for session in mode_sessions)),
+                format_int(
+                    sum(session.sample_count for session in mode_sessions)
+                ),
             ]
         )
     if rows:
@@ -435,6 +457,56 @@ def mode_summary_rows(sessions):
             ]
         )
     return [["Mode", "Sessions", "Participants", "Duration", "Samples"]] + rows
+
+
+def mode_barometer_summary_rows(sessions):
+    grouped = group_by(
+        sessions,
+        lambda session: (
+            session.vehicle_type,
+            format_availability(session.barometer_available),
+        ),
+    )
+    rows = []
+    for mode, availability in sorted(grouped):
+        mode_sessions = grouped[(mode, availability)]
+        rows.append(
+            [
+                mode,
+                availability,
+                str(len(mode_sessions)),
+                str(len({session.participant_id for session in mode_sessions})),
+                format_duration(
+                    sum_duration(
+                        session.duration_seconds for session in mode_sessions
+                    )
+                ),
+                format_int(sum(session.sample_count for session in mode_sessions)),
+            ]
+        )
+    if rows:
+        rows.append(
+            [
+                "Total",
+                "",
+                str(len(sessions)),
+                str(len({session.participant_id for session in sessions})),
+                format_duration(
+                    sum_duration(session.duration_seconds for session in sessions)
+                ),
+                format_int(sum(session.sample_count for session in sessions)),
+            ]
+        )
+    return [
+        [
+            "Mode",
+            "Barometer availability",
+            "Sessions",
+            "Participants",
+            "Duration",
+            "Samples",
+        ]
+    ] + rows
 
 
 def phone_position_rows(sessions):
@@ -496,6 +568,10 @@ def render_report(report):
         ("Total Uploaded Session Duration vs Participants", report["duration_rows"]),
         ("Participant Summary", report["participant_rows"]),
         ("Transport Mode Summary", report["mode_rows"]),
+        (
+            "Transport Mode Summary by Barometer Availability",
+            report["mode_barometer_rows"],
+        ),
         ("Phone Position Summary", report["phone_position_rows"]),
     ]
     if report["errors"]:
@@ -530,6 +606,12 @@ def format_duration(seconds):
     if hours:
         return f"{hours:d}:{minutes:02d}:{seconds:02d}"
     return f"{minutes:d}:{seconds:02d}"
+
+
+def format_availability(available):
+    if available is None:
+        return UNKNOWN
+    return "available" if available else "unavailable"
 
 
 def format_int(value):

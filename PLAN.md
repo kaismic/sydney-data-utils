@@ -16,3 +16,4 @@
 - Added a persistent SQLite session catalogue with indexed metadata and separate payload download state. Incremental sync upserts metadata before downloading, advances an ordered server-confirmation cursor, and retries failed payloads from local state.
 - Changed plotting, local reporting, and upload-stat inspection to use the catalogue by default. Sidecars remain as a compatibility and catalogue-rebuild source.
 - Added `rebuild_session_catalog.py` for one-time import or repair of existing downloaded datasets.
+- Added transport-mode summary reporting grouped by barometer availability, with an `unknown` group for missing metadata.

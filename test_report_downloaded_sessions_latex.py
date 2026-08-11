@@ -58,6 +58,16 @@ class ReportDownloadedSessionsLatexTests(unittest.TestCase):
                 ]
             ],
             "mode_rows": [["Mode", "Sessions", "Participants", "Duration", "Samples"]],
+            "mode_barometer_rows": [
+                [
+                    "Mode",
+                    "Barometer availability",
+                    "Sessions",
+                    "Participants",
+                    "Duration",
+                    "Samples",
+                ]
+            ],
             "phone_position_rows": [
                 ["Phone position", "Sessions", "Participants", "Duration"]
             ],
@@ -67,8 +77,12 @@ class ReportDownloadedSessionsLatexTests(unittest.TestCase):
 
         rendered = report_downloaded_sessions_latex.render_latex_report(report)
 
-        self.assertEqual(rendered.count(r"\begin{table}[htbp]"), 7)
+        self.assertEqual(rendered.count(r"\begin{table}[htbp]"), 8)
         self.assertIn(r"\caption{Downloaded Session Summary}", rendered)
+        self.assertIn(
+            r"\caption{Transport Mode Summary by Barometer Availability}",
+            rendered,
+        )
         self.assertIn(r"\label{tab:downloaded-session-errors}", rendered)
         self.assertIn(r"C:\textbackslash{}data", rendered)
 
