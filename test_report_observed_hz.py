@@ -14,15 +14,23 @@ def write_catalog(path, sessions):
         catalog.execute(
             """
             CREATE TABLE sessions (
+                participant_id TEXT,
                 device_uuid TEXT,
                 metadata_json TEXT NOT NULL
             )
             """
         )
         catalog.executemany(
-            "INSERT INTO sessions (device_uuid, metadata_json) VALUES (?, ?)",
+            """
+            INSERT INTO sessions (participant_id, device_uuid, metadata_json)
+            VALUES (?, ?, ?)
+            """,
             [
-                (session["device_uuid"], json.dumps(session["metadata"]))
+                (
+                    session["participant_id"],
+                    session["device_uuid"],
+                    json.dumps(session["metadata"]),
+                )
                 for session in sessions
             ],
         )
@@ -37,6 +45,7 @@ class ReportObservedHzTests(unittest.TestCase):
                 catalog_file,
                 [
                     {
+                        "participant_id": "participant_001",
                         "device_uuid": "device-a",
                         "metadata": {
                             "sensor_manifest": {
@@ -46,6 +55,7 @@ class ReportObservedHzTests(unittest.TestCase):
                         },
                     },
                     {
+                        "participant_id": "participant_001",
                         "device_uuid": "device-a",
                         "metadata": {
                             "sensor_manifest": json.dumps(
@@ -57,6 +67,7 @@ class ReportObservedHzTests(unittest.TestCase):
                         },
                     },
                     {
+                        "participant_id": "participant_002",
                         "device_uuid": "device-b",
                         "metadata": {
                             "sensor_manifest": {
@@ -71,11 +82,15 @@ class ReportObservedHzTests(unittest.TestCase):
             report = report_observed_hz.build_report(catalog_file)
 
         self.assertEqual(
-            report["per_device_sensor"][("device-a", "accelerometer")],
+            report["per_participant_device_sensor"][
+                ("participant_001", "device-a", "accelerometer")
+            ],
             report_observed_hz.RateRange(45.5, 49.75),
         )
         self.assertEqual(
-            report["per_device_sensor"][("device-a", "gyroscope")],
+            report["per_participant_device_sensor"][
+                ("participant_001", "device-a", "gyroscope")
+            ],
             report_observed_hz.RateRange(98.25, 100),
         )
         self.assertEqual(
@@ -93,6 +108,7 @@ class ReportObservedHzTests(unittest.TestCase):
                 catalog_file,
                 [
                     {
+                        "participant_id": None,
                         "device_uuid": None,
                         "metadata": {
                             "sensor_manifest": {
@@ -104,6 +120,7 @@ class ReportObservedHzTests(unittest.TestCase):
                         },
                     },
                     {
+                        "participant_id": "participant_001",
                         "device_uuid": "device-a",
                         "metadata": {"sensor_manifest": "invalid JSON"},
                     },
@@ -113,11 +130,10 @@ class ReportObservedHzTests(unittest.TestCase):
             report = report_observed_hz.build_report(catalog_file)
 
         self.assertEqual(
-            report["per_device_sensor"],
+            report["per_participant_device_sensor"],
             {
-                ("unknown", "barometer"): report_observed_hz.RateRange(
-                    4.5, 4.5
-                )
+                ("unknown", "unknown", "barometer"):
+                    report_observed_hz.RateRange(4.5, 4.5)
             },
         )
         self.assertEqual(
@@ -132,6 +148,7 @@ class ReportObservedHzTests(unittest.TestCase):
                 catalog_file,
                 [
                     {
+                        "participant_id": "participant_001",
                         "device_uuid": "device-a",
                         "metadata": {
                             "sensor_manifest": {
@@ -147,9 +164,10 @@ class ReportObservedHzTests(unittest.TestCase):
 
         rendered = output.getvalue()
         self.assertEqual(result, 0)
-        self.assertIn("Observed Hz by Device and Sensor", rendered)
+        self.assertIn("Observed Hz by Participant, Device, and Sensor", rendered)
         self.assertIn("Global Observed Hz by Sensor (All Devices)", rendered)
         self.assertIn("Global Observed Hz (All Devices and Sensors)", rendered)
+        self.assertIn("participant_001", rendered)
         self.assertIn("device-a", rendered)
         self.assertIn("accelerometer", rendered)
         self.assertIn("49.75", rendered)

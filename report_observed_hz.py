@@ -18,6 +18,7 @@ from session_config import (
 
 
 UNKNOWN_DEVICE = "unknown"
+UNKNOWN_PARTICIPANT = "unknown"
 
 
 @dataclass
@@ -33,8 +34,8 @@ class RateRange:
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description=(
-            "Display minimum and maximum sensor observed_hz values by device "
-            "from the local session catalogue."
+            "Display minimum and maximum sensor observed_hz values by "
+            "participant and device from the local session catalogue."
         )
     )
     parser.add_argument(
@@ -76,17 +77,22 @@ def build_report(catalog_file):
     if not catalog_file.is_file():
         raise ValueError(f"Session catalogue not found: {catalog_file}")
 
-    per_device_sensor = {}
+    per_participant_device_sensor = {}
     per_sensor = {}
     overall = None
     with closing(read_only_connection(catalog_file)) as catalog:
         rows = catalog.execute(
-            "SELECT device_uuid, metadata_json FROM sessions"
+            "SELECT participant_id, device_uuid, metadata_json FROM sessions"
         )
         for row in rows:
+            participant_id = normalized_participant_id(row["participant_id"])
             device_uuid = normalized_device_uuid(row["device_uuid"])
             for sensor, observed_hz in observed_rates(row["metadata_json"]):
-                add_rate(per_device_sensor, (device_uuid, sensor), observed_hz)
+                add_rate(
+                    per_participant_device_sensor,
+                    (participant_id, device_uuid, sensor),
+                    observed_hz,
+                )
                 add_rate(per_sensor, sensor, observed_hz)
                 if overall is None:
                     overall = RateRange(observed_hz, observed_hz)
@@ -95,7 +101,7 @@ def build_report(catalog_file):
 
     return {
         "catalog_file": catalog_file,
-        "per_device_sensor": per_device_sensor,
+        "per_participant_device_sensor": per_participant_device_sensor,
         "per_sensor": per_sensor,
         "overall": overall,
     }
@@ -150,6 +156,13 @@ def normalized_device_uuid(value):
     return normalized or UNKNOWN_DEVICE
 
 
+def normalized_participant_id(value):
+    if value is None:
+        return UNKNOWN_PARTICIPANT
+    normalized = str(value).strip()
+    return normalized or UNKNOWN_PARTICIPANT
+
+
 def add_rate(ranges, key, value):
     if key not in ranges:
         ranges[key] = RateRange(value, value)
@@ -159,14 +172,21 @@ def add_rate(ranges, key, value):
 
 def render_report(report):
     device_rows = [
-        ["Device UUID", "Sensor", "Minimum observed_hz", "Maximum observed_hz"]
+        [
+            "Participant ID",
+            "Device UUID",
+            "Sensor",
+            "Minimum observed_hz",
+            "Maximum observed_hz",
+        ]
     ]
-    for (device_uuid, sensor), rate_range in sorted(
-        report["per_device_sensor"].items(),
-        key=lambda item: (item[0][0].casefold(), item[0][1].casefold()),
+    for (participant_id, device_uuid, sensor), rate_range in sorted(
+        report["per_participant_device_sensor"].items(),
+        key=lambda item: tuple(value.casefold() for value in item[0]),
     ):
         device_rows.append(
             [
+                participant_id,
                 device_uuid,
                 sensor,
                 format_rate(rate_range.minimum),
@@ -195,7 +215,8 @@ def render_report(report):
 
     return "\n\n".join(
         (
-            "Observed Hz by Device and Sensor\n" + render_table(device_rows),
+            "Observed Hz by Participant, Device, and Sensor\n"
+            + render_table(device_rows),
             "Global Observed Hz by Sensor (All Devices)\n"
             + render_table(sensor_rows),
             "Global Observed Hz (All Devices and Sensors)\n"

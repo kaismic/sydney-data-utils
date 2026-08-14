@@ -57,8 +57,8 @@ Use `--remote` to query the DynamoDB `received-sync-index` instead:
 python inspect_session_stats.py --remote
 ```
 
-Report the minimum and maximum `observed_hz` for every device and sensor in the
-local SQLite catalogue:
+Report the minimum and maximum `observed_hz` for every participant, device, and
+sensor in the local SQLite catalogue:
 
 ```powershell
 python report_observed_hz.py
