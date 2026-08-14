@@ -118,8 +118,9 @@ python report_downloaded_sessions.py
 The report includes transport-mode counts by participant, uploaded session
 duration by participant, participant totals, mode totals, mode totals split by
 barometer availability, phone-position totals, footer totals, and any payload
-read/parse errors. Missing or malformed barometer availability is reported as
-`unknown`. A directory can also be supplied explicitly:
+read/parse errors. Durations use `HH:MM:SS`, including zero-valued fields (for
+example, `52:35:00`). Missing or malformed barometer availability is reported
+as `unknown`. A directory can also be supplied explicitly:
 
 ```powershell
 python report_downloaded_sessions.py D:/us-tmd/downloaded_sessions

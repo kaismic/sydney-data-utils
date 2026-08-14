@@ -15,6 +15,14 @@ import session_catalog
 
 
 class ReportDownloadedSessionsTests(unittest.TestCase):
+    def test_format_duration_always_includes_hours_minutes_and_seconds(self):
+        self.assertEqual(report_downloaded_sessions.format_duration(0), "00:00:00")
+        self.assertEqual(report_downloaded_sessions.format_duration(3155), "00:52:35")
+        self.assertEqual(
+            report_downloaded_sessions.format_duration((52 * 60 + 35) * 60),
+            "52:35:00",
+        )
+
     def test_list_session_files_avoids_metadata_and_decompressed_duplicates(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)
@@ -99,30 +107,33 @@ class ReportDownloadedSessionsTests(unittest.TestCase):
         self.assertIn(["participant_002", "1", "", "1"], report["mode_count_rows"])
         self.assertIn(["Total", "2", "1", "3"], report["mode_count_rows"])
         self.assertIn(
-            ["participant_001", "1:00", "2:00", "3:00"],
+            ["participant_001", "00:01:00", "00:02:00", "00:03:00"],
             report["duration_rows"],
         )
         self.assertIn(
-            ["participant_002", "0:30", "", "0:30"],
+            ["participant_002", "00:00:30", "", "00:00:30"],
             report["duration_rows"],
         )
-        self.assertIn(["Total", "1:30", "2:00", "3:30"], report["duration_rows"])
-        self.assertIn(["bus", "2", "2", "1:30", "6"], report["mode_rows"])
-        self.assertIn(["Total", "3", "2", "3:30", "8"], report["mode_rows"])
         self.assertIn(
-            ["bus", "available", "1", "1", "1:00", "2"],
+            ["Total", "00:01:30", "00:02:00", "00:03:30"],
+            report["duration_rows"],
+        )
+        self.assertIn(["bus", "2", "2", "00:01:30", "6"], report["mode_rows"])
+        self.assertIn(["Total", "3", "2", "00:03:30", "8"], report["mode_rows"])
+        self.assertIn(
+            ["bus", "available", "1", "1", "00:01:00", "2"],
             report["mode_barometer_rows"],
         )
         self.assertIn(
-            ["bus", "unavailable", "1", "1", "0:30", "4"],
+            ["bus", "unavailable", "1", "1", "00:00:30", "4"],
             report["mode_barometer_rows"],
         )
         self.assertIn(
-            ["train", "unavailable", "1", "1", "2:00", "2"],
+            ["train", "unavailable", "1", "1", "00:02:00", "2"],
             report["mode_barometer_rows"],
         )
         self.assertIn(
-            ["Total", "", "3", "2", "3:30", "8"],
+            ["Total", "", "3", "2", "00:03:30", "8"],
             report["mode_barometer_rows"],
         )
 
@@ -231,7 +242,7 @@ class ReportDownloadedSessionsTests(unittest.TestCase):
         self.assertEqual(report["sessions"][0].sample_count, 10)
         self.assertFalse(report["sessions"][0].barometer_available)
         self.assertIn(
-            ["bus", "unavailable", "1", "1", "0:30", "10"],
+            ["bus", "unavailable", "1", "1", "00:00:30", "10"],
             report["mode_barometer_rows"],
         )
 
