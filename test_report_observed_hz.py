@@ -1,0 +1,159 @@
+import io
+import json
+import sqlite3
+import tempfile
+import unittest
+from contextlib import closing, redirect_stdout
+from pathlib import Path
+
+import report_observed_hz
+
+
+def write_catalog(path, sessions):
+    with closing(sqlite3.connect(path)) as catalog:
+        catalog.execute(
+            """
+            CREATE TABLE sessions (
+                device_uuid TEXT,
+                metadata_json TEXT NOT NULL
+            )
+            """
+        )
+        catalog.executemany(
+            "INSERT INTO sessions (device_uuid, metadata_json) VALUES (?, ?)",
+            [
+                (session["device_uuid"], json.dumps(session["metadata"]))
+                for session in sessions
+            ],
+        )
+        catalog.commit()
+
+
+class ReportObservedHzTests(unittest.TestCase):
+    def test_finds_device_sensor_and_global_ranges(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            catalog_file = Path(tmp_dir) / ".session_catalog.sqlite3"
+            write_catalog(
+                catalog_file,
+                [
+                    {
+                        "device_uuid": "device-a",
+                        "metadata": {
+                            "sensor_manifest": {
+                                "accelerometer": {"observed_hz": 49.75},
+                                "gyroscope": {"observed_hz": "100"},
+                            }
+                        },
+                    },
+                    {
+                        "device_uuid": "device-a",
+                        "metadata": {
+                            "sensor_manifest": json.dumps(
+                                {
+                                    "accelerometer": {"observed_hz": "45.5"},
+                                    "gyroscope": {"observed_hz": 98.25},
+                                }
+                            )
+                        },
+                    },
+                    {
+                        "device_uuid": "device-b",
+                        "metadata": {
+                            "sensor_manifest": {
+                                "accelerometer": {"observed_hz": 52},
+                                "barometer": {"observed_hz": 5},
+                            }
+                        },
+                    },
+                ],
+            )
+
+            report = report_observed_hz.build_report(catalog_file)
+
+        self.assertEqual(
+            report["per_device_sensor"][("device-a", "accelerometer")],
+            report_observed_hz.RateRange(45.5, 49.75),
+        )
+        self.assertEqual(
+            report["per_device_sensor"][("device-a", "gyroscope")],
+            report_observed_hz.RateRange(98.25, 100),
+        )
+        self.assertEqual(
+            report["per_sensor"]["accelerometer"],
+            report_observed_hz.RateRange(45.5, 52),
+        )
+        self.assertEqual(
+            report["overall"], report_observed_hz.RateRange(5, 100)
+        )
+
+    def test_ignores_missing_and_invalid_observed_rates(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            catalog_file = Path(tmp_dir) / ".session_catalog.sqlite3"
+            write_catalog(
+                catalog_file,
+                [
+                    {
+                        "device_uuid": None,
+                        "metadata": {
+                            "sensor_manifest": {
+                                "accelerometer": {"observed_hz": True},
+                                "gyroscope": {"observed_hz": "not-a-number"},
+                                "magnetometer": {"available": True},
+                                "barometer": {"observed_hz": 4.5},
+                            }
+                        },
+                    },
+                    {
+                        "device_uuid": "device-a",
+                        "metadata": {"sensor_manifest": "invalid JSON"},
+                    },
+                ],
+            )
+
+            report = report_observed_hz.build_report(catalog_file)
+
+        self.assertEqual(
+            report["per_device_sensor"],
+            {
+                ("unknown", "barometer"): report_observed_hz.RateRange(
+                    4.5, 4.5
+                )
+            },
+        )
+        self.assertEqual(
+            report["per_sensor"],
+            {"barometer": report_observed_hz.RateRange(4.5, 4.5)},
+        )
+
+    def test_main_prints_all_report_sections(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            catalog_file = Path(tmp_dir) / ".session_catalog.sqlite3"
+            write_catalog(
+                catalog_file,
+                [
+                    {
+                        "device_uuid": "device-a",
+                        "metadata": {
+                            "sensor_manifest": {
+                                "accelerometer": {"observed_hz": 49.75}
+                            }
+                        },
+                    }
+                ],
+            )
+            output = io.StringIO()
+            with redirect_stdout(output):
+                result = report_observed_hz.main([str(catalog_file)])
+
+        rendered = output.getvalue()
+        self.assertEqual(result, 0)
+        self.assertIn("Observed Hz by Device and Sensor", rendered)
+        self.assertIn("Global Observed Hz by Sensor (All Devices)", rendered)
+        self.assertIn("Global Observed Hz (All Devices and Sensors)", rendered)
+        self.assertIn("device-a", rendered)
+        self.assertIn("accelerometer", rendered)
+        self.assertIn("49.75", rendered)
+
+
+if __name__ == "__main__":
+    unittest.main()

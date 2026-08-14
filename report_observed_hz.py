@@ -1,0 +1,230 @@
+"""Report observed sensor-rate ranges from the local session catalogue."""
+
+import argparse
+import json
+import math
+import sqlite3
+import sys
+from contextlib import closing
+from dataclasses import dataclass
+from pathlib import Path
+
+from session_config import (
+    DEFAULT_CONFIG_FILE,
+    configured_catalog_file,
+    configured_output_dir,
+    read_config,
+)
+
+
+UNKNOWN_DEVICE = "unknown"
+
+
+@dataclass
+class RateRange:
+    minimum: float
+    maximum: float
+
+    def add(self, value):
+        self.minimum = min(self.minimum, value)
+        self.maximum = max(self.maximum, value)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description=(
+            "Display minimum and maximum sensor observed_hz values by device "
+            "from the local session catalogue."
+        )
+    )
+    parser.add_argument(
+        "catalog_file",
+        nargs="?",
+        type=Path,
+        help=(
+            "SQLite session catalogue. Defaults to catalog-file in the config, "
+            "or .session_catalog.sqlite3 inside output-dir."
+        ),
+    )
+    parser.add_argument(
+        "--config",
+        type=Path,
+        default=DEFAULT_CONFIG_FILE,
+        help=f"Session config JSON file. Defaults to {DEFAULT_CONFIG_FILE.name}.",
+    )
+    args = parser.parse_args(argv)
+
+    try:
+        catalog_file = args.catalog_file or catalog_file_from_config(args.config)
+        report = build_report(catalog_file)
+    except (OSError, sqlite3.Error, ValueError) as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+    print(render_report(report))
+    return 0
+
+
+def catalog_file_from_config(config_file):
+    config = read_config(config_file)
+    output_dir = configured_output_dir(config)
+    return configured_catalog_file(config, output_dir)
+
+
+def build_report(catalog_file):
+    catalog_file = Path(catalog_file).expanduser().resolve()
+    if not catalog_file.is_file():
+        raise ValueError(f"Session catalogue not found: {catalog_file}")
+
+    per_device_sensor = {}
+    per_sensor = {}
+    overall = None
+    with closing(read_only_connection(catalog_file)) as catalog:
+        rows = catalog.execute(
+            "SELECT device_uuid, metadata_json FROM sessions"
+        )
+        for row in rows:
+            device_uuid = normalized_device_uuid(row["device_uuid"])
+            for sensor, observed_hz in observed_rates(row["metadata_json"]):
+                add_rate(per_device_sensor, (device_uuid, sensor), observed_hz)
+                add_rate(per_sensor, sensor, observed_hz)
+                if overall is None:
+                    overall = RateRange(observed_hz, observed_hz)
+                else:
+                    overall.add(observed_hz)
+
+    return {
+        "catalog_file": catalog_file,
+        "per_device_sensor": per_device_sensor,
+        "per_sensor": per_sensor,
+        "overall": overall,
+    }
+
+
+def read_only_connection(catalog_file):
+    uri = catalog_file.as_uri() + "?mode=ro"
+    connection = sqlite3.connect(uri, uri=True)
+    connection.row_factory = sqlite3.Row
+    return connection
+
+
+def observed_rates(metadata_json):
+    try:
+        metadata = json.loads(metadata_json)
+    except (TypeError, ValueError):
+        return
+    if not isinstance(metadata, dict):
+        return
+
+    manifest = metadata.get("sensor_manifest")
+    if isinstance(manifest, str):
+        try:
+            manifest = json.loads(manifest)
+        except (TypeError, ValueError):
+            return
+    if not isinstance(manifest, dict):
+        return
+
+    for sensor, details in manifest.items():
+        if not isinstance(details, dict):
+            continue
+        observed_hz = finite_number_or_none(details.get("observed_hz"))
+        if observed_hz is not None:
+            yield str(sensor), observed_hz
+
+
+def finite_number_or_none(value):
+    if value is None or isinstance(value, bool):
+        return None
+    try:
+        number = float(value)
+    except (TypeError, ValueError):
+        return None
+    return number if math.isfinite(number) else None
+
+
+def normalized_device_uuid(value):
+    if value is None:
+        return UNKNOWN_DEVICE
+    normalized = str(value).strip()
+    return normalized or UNKNOWN_DEVICE
+
+
+def add_rate(ranges, key, value):
+    if key not in ranges:
+        ranges[key] = RateRange(value, value)
+    else:
+        ranges[key].add(value)
+
+
+def render_report(report):
+    device_rows = [
+        ["Device UUID", "Sensor", "Minimum observed_hz", "Maximum observed_hz"]
+    ]
+    for (device_uuid, sensor), rate_range in sorted(
+        report["per_device_sensor"].items(),
+        key=lambda item: (item[0][0].casefold(), item[0][1].casefold()),
+    ):
+        device_rows.append(
+            [
+                device_uuid,
+                sensor,
+                format_rate(rate_range.minimum),
+                format_rate(rate_range.maximum),
+            ]
+        )
+
+    sensor_rows = [["Sensor", "Minimum observed_hz", "Maximum observed_hz"]]
+    for sensor, rate_range in sorted(
+        report["per_sensor"].items(), key=lambda item: item[0].casefold()
+    ):
+        sensor_rows.append(
+            [
+                sensor,
+                format_rate(rate_range.minimum),
+                format_rate(rate_range.maximum),
+            ]
+        )
+
+    overall = report["overall"]
+    overall_rows = [["Minimum observed_hz", "Maximum observed_hz"]]
+    if overall is not None:
+        overall_rows.append(
+            [format_rate(overall.minimum), format_rate(overall.maximum)]
+        )
+
+    return "\n\n".join(
+        (
+            "Observed Hz by Device and Sensor\n" + render_table(device_rows),
+            "Global Observed Hz by Sensor (All Devices)\n"
+            + render_table(sensor_rows),
+            "Global Observed Hz (All Devices and Sensors)\n"
+            + render_table(overall_rows),
+        )
+    )
+
+
+def render_table(rows):
+    if len(rows) == 1:
+        return "(no observed_hz values found)"
+    widths = [
+        max(len(row[index]) for row in rows) for index in range(len(rows[0]))
+    ]
+    lines = []
+    for row_index, row in enumerate(rows):
+        lines.append(
+            "  ".join(
+                value.ljust(widths[column]) for column, value in enumerate(row)
+            ).rstrip()
+        )
+        if row_index == 0:
+            lines.append("  ".join("-" * width for width in widths).rstrip())
+    return "\n".join(lines)
+
+
+def format_rate(value):
+    return f"{value:.12g}"
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
