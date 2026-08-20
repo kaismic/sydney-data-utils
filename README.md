@@ -66,7 +66,8 @@ python report_observed_hz.py
 
 The report finishes with global ranges per sensor across all devices and one
 overall range across every device and sensor. It reads `catalog-file` from
-`session-download.json` by default. A catalogue can also be supplied directly:
+`session-download.json` by default. Displayed rates are rounded to four decimal
+places. A catalogue can also be supplied directly:
 
 ```powershell
 python report_observed_hz.py D:/us-tmd/downloaded_sessions/.session_catalog.sqlite3

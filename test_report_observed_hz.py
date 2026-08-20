@@ -216,6 +216,10 @@ class ReportObservedHzTests(unittest.TestCase):
         self.assertEqual(rendered.count(r"\begin{table}[htbp]"), 3)
         self.assertNotIn("(no observed_hz values found)", rendered)
 
+    def test_formats_rates_to_four_decimal_places(self):
+        self.assertEqual(report_observed_hz.format_rate(49.123456), "49.1235")
+        self.assertEqual(report_observed_hz.format_rate(49.75), "49.7500")
+
 
 if __name__ == "__main__":
     unittest.main()

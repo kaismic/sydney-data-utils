@@ -328,7 +328,7 @@ def render_table(rows):
 
 
 def format_rate(value):
-    return f"{value:.12g}"
+    return f"{value:.4f}"
 
 
 if __name__ == "__main__":
