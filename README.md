@@ -72,6 +72,15 @@ overall range across every device and sensor. It reads `catalog-file` from
 python report_observed_hz.py D:/us-tmd/downloaded_sessions/.session_catalog.sqlite3
 ```
 
+Use `--latex` to print the same three report sections as LaTeX `table` and
+`tabular` environments. LaTeX reserved characters in participant IDs, device
+UUIDs, and sensor names are escaped, so the output can be redirected directly
+to a `.tex` file:
+
+```powershell
+python report_observed_hz.py --latex > observed-hz-report.tex
+```
+
 For an existing download directory, build or repair the catalogue once from
 the metadata sidecars:
 

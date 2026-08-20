@@ -172,6 +172,50 @@ class ReportObservedHzTests(unittest.TestCase):
         self.assertIn("accelerometer", rendered)
         self.assertIn("49.75", rendered)
 
+    def test_main_prints_latex_tables(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            catalog_file = Path(tmp_dir) / ".session_catalog.sqlite3"
+            write_catalog(
+                catalog_file,
+                [
+                    {
+                        "participant_id": "participant_001",
+                        "device_uuid": "device&a",
+                        "metadata": {
+                            "sensor_manifest": {
+                                "linear_acceleration": {"observed_hz": 49.75}
+                            }
+                        },
+                    }
+                ],
+            )
+            output = io.StringIO()
+            with redirect_stdout(output):
+                result = report_observed_hz.main(
+                    [str(catalog_file), "--latex"]
+                )
+
+        rendered = output.getvalue()
+        self.assertEqual(result, 0)
+        self.assertEqual(rendered.count(r"\begin{table}[htbp]"), 3)
+        self.assertIn(r"\begin{tabular}{lllrr}", rendered)
+        self.assertIn(r"participant\_001", rendered)
+        self.assertIn(r"device\&a", rendered)
+        self.assertIn(r"linear\_acceleration", rendered)
+        self.assertIn(r"\caption{Global Observed Hz by Sensor (All Devices)}", rendered)
+
+    def test_latex_report_renders_empty_tables(self):
+        rendered = report_observed_hz.render_latex_report(
+            {
+                "per_participant_device_sensor": {},
+                "per_sensor": {},
+                "overall": None,
+            }
+        )
+
+        self.assertEqual(rendered.count(r"\begin{table}[htbp]"), 3)
+        self.assertNotIn("(no observed_hz values found)", rendered)
+
 
 if __name__ == "__main__":
     unittest.main()

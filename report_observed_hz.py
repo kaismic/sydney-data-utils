@@ -53,6 +53,11 @@ def main(argv=None):
         default=DEFAULT_CONFIG_FILE,
         help=f"Session config JSON file. Defaults to {DEFAULT_CONFIG_FILE.name}.",
     )
+    parser.add_argument(
+        "--latex",
+        action="store_true",
+        help="Print the report as LaTeX table and tabular environments.",
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -62,7 +67,8 @@ def main(argv=None):
         print(f"error: {exc}", file=sys.stderr)
         return 1
 
-    print(render_report(report))
+    renderer = render_latex_report if args.latex else render_report
+    print(renderer(report))
     return 0
 
 
@@ -171,6 +177,21 @@ def add_rate(ranges, key, value):
 
 
 def render_report(report):
+    device_rows, sensor_rows, overall_rows = report_rows(report)
+
+    return "\n\n".join(
+        (
+            "Observed Hz by Participant, Device, and Sensor\n"
+            + render_table(device_rows),
+            "Global Observed Hz by Sensor (All Devices)\n"
+            + render_table(sensor_rows),
+            "Global Observed Hz (All Devices and Sensors)\n"
+            + render_table(overall_rows),
+        )
+    )
+
+
+def report_rows(report):
     device_rows = [
         [
             "Participant ID",
@@ -213,16 +234,79 @@ def render_report(report):
             [format_rate(overall.minimum), format_rate(overall.maximum)]
         )
 
+    return device_rows, sensor_rows, overall_rows
+
+
+def render_latex_report(report):
+    device_rows, sensor_rows, overall_rows = report_rows(report)
     return "\n\n".join(
         (
-            "Observed Hz by Participant, Device, and Sensor\n"
-            + render_table(device_rows),
-            "Global Observed Hz by Sensor (All Devices)\n"
-            + render_table(sensor_rows),
-            "Global Observed Hz (All Devices and Sensors)\n"
-            + render_table(overall_rows),
+            render_latex_table(
+                device_rows,
+                caption="Observed Hz by Participant, Device, and Sensor",
+                label="tab:observed-hz-by-participant-device-sensor",
+                alignment="lllrr",
+            ),
+            render_latex_table(
+                sensor_rows,
+                caption="Global Observed Hz by Sensor (All Devices)",
+                label="tab:global-observed-hz-by-sensor",
+                alignment="lrr",
+            ),
+            render_latex_table(
+                overall_rows,
+                caption="Global Observed Hz (All Devices and Sensors)",
+                label="tab:global-observed-hz",
+                alignment="rr",
+            ),
         )
     )
+
+
+def render_latex_table(rows, caption, label, alignment):
+    lines = [
+        r"\begin{table}[htbp]",
+        r"  \centering",
+        f"  \\caption{{{escape_latex(caption)}}}",
+        f"  \\label{{{escape_latex(label)}}}",
+        f"  \\begin{{tabular}}{{{alignment}}}",
+        r"    \hline",
+        "    "
+        + " & ".join(f"\\textbf{{{escape_latex(value)}}}" for value in rows[0])
+        + r" \\",
+        r"    \hline",
+    ]
+    lines.extend(
+        "    " + " & ".join(escape_latex(value) for value in row) + r" \\"
+        for row in rows[1:]
+    )
+    lines.extend(
+        [
+            r"    \hline",
+            r"  \end{tabular}",
+            r"\end{table}",
+        ]
+    )
+    return "\n".join(lines)
+
+
+def escape_latex(value):
+    replacements = {
+        "\\": r"\textbackslash{}",
+        "&": r"\&",
+        "%": r"\%",
+        "$": r"\$",
+        "#": r"\#",
+        "_": r"\_",
+        "{": r"\{",
+        "}": r"\}",
+        "~": r"\textasciitilde{}",
+        "^": r"\textasciicircum{}",
+        "\n": r"\newline{}",
+        "\r": "",
+        "\t": " ",
+    }
+    return "".join(replacements.get(character, character) for character in str(value))
 
 
 def render_table(rows):
