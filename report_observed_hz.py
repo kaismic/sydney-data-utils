@@ -4,6 +4,7 @@ import argparse
 import json
 import math
 import sqlite3
+import statistics
 import sys
 from contextlib import closing
 from dataclasses import dataclass
@@ -35,8 +36,8 @@ class RateRange:
 def main(argv=None):
     parser = argparse.ArgumentParser(
         description=(
-            "Display minimum and maximum sensor observed_hz values by "
-            "participant and device from the local session catalogue."
+            "Display sensor observed_hz ranges by participant and device, "
+            "plus global per-sensor statistics from the local session catalogue."
         )
     )
     parser.add_argument(
@@ -106,6 +107,7 @@ def build_report(catalog_file):
 
     per_participant_device_sensor = {}
     per_sensor = {}
+    per_sensor_values = {}
     overall = None
     with closing(read_only_connection(catalog_file)) as catalog:
         rows = catalog.execute(
@@ -121,6 +123,7 @@ def build_report(catalog_file):
                     observed_hz,
                 )
                 add_rate(per_sensor, sensor, observed_hz)
+                per_sensor_values.setdefault(sensor, []).append(observed_hz)
                 if overall is None:
                     overall = RateRange(observed_hz, observed_hz)
                 else:
@@ -130,6 +133,7 @@ def build_report(catalog_file):
         "catalog_file": catalog_file,
         "per_participant_device_sensor": per_participant_device_sensor,
         "per_sensor": per_sensor,
+        "per_sensor_values": per_sensor_values,
         "overall": overall,
     }
 
@@ -236,15 +240,26 @@ def report_rows(report, decimal_places=DEFAULT_DECIMAL_PLACES):
             ]
         )
 
-    sensor_rows = [["Sensor", "Minimum observed_hz", "Maximum observed_hz"]]
+    sensor_rows = [
+        [
+            "Sensor",
+            "Minimum observed_hz",
+            "Maximum observed_hz",
+            "Mean observed_hz",
+            "Median observed_hz",
+        ]
+    ]
     for sensor, rate_range in sorted(
         report["per_sensor"].items(), key=lambda item: item[0].casefold()
     ):
+        values = report["per_sensor_values"][sensor]
         sensor_rows.append(
             [
                 sensor,
                 format_rate(rate_range.minimum, decimal_places),
                 format_rate(rate_range.maximum, decimal_places),
+                format_rate(statistics.fmean(values), decimal_places),
+                format_rate(statistics.median(values), decimal_places),
             ]
         )
 
@@ -275,7 +290,7 @@ def render_latex_report(report, decimal_places=DEFAULT_DECIMAL_PLACES):
                 sensor_rows,
                 caption="Global Observed Hz by Sensor (All Devices)",
                 label="tab:global-observed-hz-by-sensor",
-                alignment="lrr",
+                alignment="lrrrr",
             ),
             render_latex_table(
                 overall_rows,

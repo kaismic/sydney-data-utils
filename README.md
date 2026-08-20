@@ -64,11 +64,11 @@ sensor in the local SQLite catalogue:
 python report_observed_hz.py
 ```
 
-The report finishes with global ranges per sensor across all devices and one
-overall range across every device and sensor. It reads `catalog-file` from
-`session-download.json` by default. Displayed rates are rounded to four decimal
-places. Use `--decimal-places N` to select another non-negative number of
-decimal places:
+The report finishes with global minimum, maximum, mean, and median rates per
+sensor across all devices, followed by one overall minimum/maximum range across
+every device and sensor. It reads `catalog-file` from `session-download.json`
+by default. Displayed rates are rounded to four decimal places. Use
+`--decimal-places N` to select another non-negative number of decimal places:
 
 ```powershell
 python report_observed_hz.py --decimal-places 2

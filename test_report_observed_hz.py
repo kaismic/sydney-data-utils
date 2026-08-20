@@ -101,6 +101,21 @@ class ReportObservedHzTests(unittest.TestCase):
         self.assertEqual(
             report["overall"], report_observed_hz.RateRange(5, 100)
         )
+        self.assertCountEqual(
+            report["per_sensor_values"]["accelerometer"],
+            [49.75, 45.5, 52.0],
+        )
+        _, sensor_rows, _ = report_observed_hz.report_rows(report)
+        self.assertIn(
+            [
+                "accelerometer",
+                "45.5000",
+                "52.0000",
+                "49.0833",
+                "49.7500",
+            ],
+            sensor_rows,
+        )
 
     def test_ignores_missing_and_invalid_observed_rates(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -141,6 +156,7 @@ class ReportObservedHzTests(unittest.TestCase):
             report["per_sensor"],
             {"barometer": report_observed_hz.RateRange(4.5, 4.5)},
         )
+        self.assertEqual(report["per_sensor_values"], {"barometer": [4.5]})
 
     def test_main_prints_all_report_sections(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
@@ -168,6 +184,8 @@ class ReportObservedHzTests(unittest.TestCase):
         self.assertIn("Observed Hz by Participant, Device, and Sensor", rendered)
         self.assertIn("Global Observed Hz by Sensor (All Devices)", rendered)
         self.assertIn("Global Observed Hz (All Devices and Sensors)", rendered)
+        self.assertIn("Mean observed_hz", rendered)
+        self.assertIn("Median observed_hz", rendered)
         self.assertIn("participant_001", rendered)
         self.assertIn("device-a", rendered)
         self.assertIn("accelerometer", rendered)
@@ -205,6 +223,7 @@ class ReportObservedHzTests(unittest.TestCase):
         self.assertEqual(result, 0)
         self.assertEqual(rendered.count(r"\begin{table}[htbp]"), 3)
         self.assertIn(r"\begin{tabular}{lllrr}", rendered)
+        self.assertIn(r"\begin{tabular}{lrrrr}", rendered)
         self.assertIn(r"participant\_001", rendered)
         self.assertIn(r"device\&a", rendered)
         self.assertIn(r"linear\_acceleration", rendered)
@@ -216,6 +235,7 @@ class ReportObservedHzTests(unittest.TestCase):
             {
                 "per_participant_device_sensor": {},
                 "per_sensor": {},
+                "per_sensor_values": {},
                 "overall": None,
             }
         )

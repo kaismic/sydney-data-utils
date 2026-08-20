@@ -18,3 +18,4 @@
 - Added `rebuild_session_catalog.py` for one-time import or repair of existing downloaded datasets.
 - Added transport-mode summary reporting grouped by barometer availability, with an `unknown` group for missing metadata.
 - Added optional LaTeX output for the observed sensor-rate range report.
+- Added global mean and median observed-rate statistics for each sensor.
