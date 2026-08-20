@@ -1,3 +1,4 @@
+import argparse
 import io
 import json
 import sqlite3
@@ -183,7 +184,7 @@ class ReportObservedHzTests(unittest.TestCase):
                         "device_uuid": "device&a",
                         "metadata": {
                             "sensor_manifest": {
-                                "linear_acceleration": {"observed_hz": 49.75}
+                                "linear_acceleration": {"observed_hz": 49.756}
                             }
                         },
                     }
@@ -192,7 +193,12 @@ class ReportObservedHzTests(unittest.TestCase):
             output = io.StringIO()
             with redirect_stdout(output):
                 result = report_observed_hz.main(
-                    [str(catalog_file), "--latex"]
+                    [
+                        str(catalog_file),
+                        "--latex",
+                        "--decimal-places",
+                        "2",
+                    ]
                 )
 
         rendered = output.getvalue()
@@ -202,6 +208,7 @@ class ReportObservedHzTests(unittest.TestCase):
         self.assertIn(r"participant\_001", rendered)
         self.assertIn(r"device\&a", rendered)
         self.assertIn(r"linear\_acceleration", rendered)
+        self.assertIn("49.76", rendered)
         self.assertIn(r"\caption{Global Observed Hz by Sensor (All Devices)}", rendered)
 
     def test_latex_report_renders_empty_tables(self):
@@ -219,6 +226,16 @@ class ReportObservedHzTests(unittest.TestCase):
     def test_formats_rates_to_four_decimal_places(self):
         self.assertEqual(report_observed_hz.format_rate(49.123456), "49.1235")
         self.assertEqual(report_observed_hz.format_rate(49.75), "49.7500")
+
+    def test_formats_rates_to_requested_decimal_places(self):
+        self.assertEqual(report_observed_hz.format_rate(49.756, 2), "49.76")
+        self.assertEqual(report_observed_hz.format_rate(49.756, 0), "50")
+
+    def test_rejects_negative_decimal_places(self):
+        with self.assertRaisesRegex(
+            argparse.ArgumentTypeError, "non-negative integer"
+        ):
+            report_observed_hz.non_negative_int("-1")
 
 
 if __name__ == "__main__":

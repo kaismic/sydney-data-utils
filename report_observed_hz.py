@@ -19,6 +19,7 @@ from session_config import (
 
 UNKNOWN_DEVICE = "unknown"
 UNKNOWN_PARTICIPANT = "unknown"
+DEFAULT_DECIMAL_PLACES = 4
 
 
 @dataclass
@@ -58,6 +59,16 @@ def main(argv=None):
         action="store_true",
         help="Print the report as LaTeX table and tabular environments.",
     )
+    parser.add_argument(
+        "--decimal-places",
+        type=non_negative_int,
+        default=DEFAULT_DECIMAL_PLACES,
+        metavar="N",
+        help=(
+            "Number of decimal places used for displayed rates. "
+            f"Defaults to {DEFAULT_DECIMAL_PLACES}."
+        ),
+    )
     args = parser.parse_args(argv)
 
     try:
@@ -68,8 +79,18 @@ def main(argv=None):
         return 1
 
     renderer = render_latex_report if args.latex else render_report
-    print(renderer(report))
+    print(renderer(report, decimal_places=args.decimal_places))
     return 0
+
+
+def non_negative_int(value):
+    try:
+        number = int(value)
+    except (TypeError, ValueError) as exc:
+        raise argparse.ArgumentTypeError("must be a non-negative integer") from exc
+    if number < 0:
+        raise argparse.ArgumentTypeError("must be a non-negative integer")
+    return number
 
 
 def catalog_file_from_config(config_file):
@@ -176,8 +197,8 @@ def add_rate(ranges, key, value):
         ranges[key].add(value)
 
 
-def render_report(report):
-    device_rows, sensor_rows, overall_rows = report_rows(report)
+def render_report(report, decimal_places=DEFAULT_DECIMAL_PLACES):
+    device_rows, sensor_rows, overall_rows = report_rows(report, decimal_places)
 
     return "\n\n".join(
         (
@@ -191,7 +212,7 @@ def render_report(report):
     )
 
 
-def report_rows(report):
+def report_rows(report, decimal_places=DEFAULT_DECIMAL_PLACES):
     device_rows = [
         [
             "Participant ID",
@@ -210,8 +231,8 @@ def report_rows(report):
                 participant_id,
                 device_uuid,
                 sensor,
-                format_rate(rate_range.minimum),
-                format_rate(rate_range.maximum),
+                format_rate(rate_range.minimum, decimal_places),
+                format_rate(rate_range.maximum, decimal_places),
             ]
         )
 
@@ -222,8 +243,8 @@ def report_rows(report):
         sensor_rows.append(
             [
                 sensor,
-                format_rate(rate_range.minimum),
-                format_rate(rate_range.maximum),
+                format_rate(rate_range.minimum, decimal_places),
+                format_rate(rate_range.maximum, decimal_places),
             ]
         )
 
@@ -231,14 +252,17 @@ def report_rows(report):
     overall_rows = [["Minimum observed_hz", "Maximum observed_hz"]]
     if overall is not None:
         overall_rows.append(
-            [format_rate(overall.minimum), format_rate(overall.maximum)]
+            [
+                format_rate(overall.minimum, decimal_places),
+                format_rate(overall.maximum, decimal_places),
+            ]
         )
 
     return device_rows, sensor_rows, overall_rows
 
 
-def render_latex_report(report):
-    device_rows, sensor_rows, overall_rows = report_rows(report)
+def render_latex_report(report, decimal_places=DEFAULT_DECIMAL_PLACES):
+    device_rows, sensor_rows, overall_rows = report_rows(report, decimal_places)
     return "\n\n".join(
         (
             render_latex_table(
@@ -327,8 +351,8 @@ def render_table(rows):
     return "\n".join(lines)
 
 
-def format_rate(value):
-    return f"{value:.4f}"
+def format_rate(value, decimal_places=DEFAULT_DECIMAL_PLACES):
+    return f"{value:.{decimal_places}f}"
 
 
 if __name__ == "__main__":
