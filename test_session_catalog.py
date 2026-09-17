@@ -23,6 +23,20 @@ def session_item(session_id="session-1"):
 
 
 class SessionCatalogTests(unittest.TestCase):
+    def test_existing_catalog_gains_country_column_without_losing_sessions(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            path = Path(tmp_dir) / "catalog.sqlite3"
+            with session_catalog.connect(path) as catalog:
+                session_catalog.upsert_sessions(catalog, [session_item()])
+                catalog.execute("ALTER TABLE sessions DROP COLUMN collection_country_code")
+                catalog.execute("PRAGMA user_version = 1")
+                catalog.commit()
+            with session_catalog.connect(path) as catalog:
+                columns = {row[1] for row in catalog.execute("PRAGMA table_info(sessions)")}
+                self.assertIn("collection_country_code", columns)
+                self.assertEqual(session_catalog.count_sessions(catalog), 1)
+                self.assertEqual(catalog.execute("PRAGMA user_version").fetchone()[0], 2)
+
     def test_tracks_metadata_and_download_state_separately(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

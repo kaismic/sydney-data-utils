@@ -41,6 +41,10 @@ def main(argv=None):
         action="store_true",
         help="Query DynamoDB instead of the local SQLite catalogue.",
     )
+    parser.add_argument(
+        "--country-code",
+        help="Show only sessions labelled with this two-letter collection country code.",
+    )
     args = parser.parse_args(argv)
 
     config = read_config(args.config_file)
@@ -57,6 +61,12 @@ def main(argv=None):
             )
         with session_catalog.connect(catalog_file) as catalog:
             sessions = session_catalog.session_items(catalog)
+    if args.country_code:
+        country_code = args.country_code.strip().upper()
+        if len(country_code) != 2 or not country_code.isalpha():
+            raise ValueError("--country-code must be two letters")
+        sessions = [item for item in sessions
+                    if item.get("collection_country_code") == country_code]
     result = (
         sessions
         if args.list_sessions

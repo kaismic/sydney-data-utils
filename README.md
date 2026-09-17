@@ -22,13 +22,23 @@ Expected keys:
 ```
 
 Optional keys include `download-s3-key`, `checkpoint-file`, `since-ms`,
-`catalog-file`, `decompress`, and `overwrite`. If `catalog-file` is omitted, it
+`catalog-file`, `decompress`, `overwrite`, and `refresh-metadata`. If
+`catalog-file` is omitted, it
 defaults to `.session_catalog.sqlite3` inside `output-dir`.
 
 The catalogue stores remote session metadata separately from local payload
 download state. It is the primary index for the inspection, plotting, and
 reporting scripts. Metadata sidecars are still written for portability and
 recovery.
+
+Set `"refresh-metadata": true` alongside `"sync-new": true` after a server
+metadata correction. It checks existing downloaded session rows in DynamoDB
+and updates changed sidecars and catalogue entries without redownloading sensor
+payloads or resetting the checkpoint. The catalogue migrates existing files to
+include `collection_country_code`. To inspect one labelled cohort, run
+`python inspect_session_stats.py --country-code KR --list-sessions`; omit
+`--list-sessions` for participant totals within that cohort. Unlabelled
+historical rows remain unlabelled.
 
 ## Scripts
 

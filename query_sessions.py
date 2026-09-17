@@ -116,6 +116,7 @@ def sync_new_sessions(
     decompress,
     overwrite,
     catalog_file=None,
+    refresh_metadata=False,
 ):
     output_dir.mkdir(parents=True, exist_ok=True)
     catalog_file = Path(catalog_file or session_catalog.default_catalog_path(output_dir))
@@ -139,6 +140,10 @@ def sync_new_sessions(
 
     with session_catalog.connect(catalog_file) as catalog:
         session_catalog.upsert_sessions(catalog, new_sessions)
+        refreshed_count = (
+            refresh_existing_metadata(ddb_table, catalog, output_dir)
+            if refresh_metadata else 0
+        )
         pending_sessions = session_catalog.pending_download_items(catalog)
 
         if discovered_sessions:
@@ -193,8 +198,45 @@ def sync_new_sessions(
         "total_discovered_count": len(new_sessions),
         "total_downloaded_count": len(downloaded),
         "total_download_failure_count": len(failures),
+        "total_refreshed_metadata_count": refreshed_count,
         "failed_downloads": failures,
     }
+
+
+def refresh_existing_metadata(table, catalog, output_dir):
+    """Refresh downloaded metadata without changing payloads or sync checkpoint."""
+    refreshed = 0
+    for old in session_catalog.session_items(catalog, downloaded_only=True):
+        session_id = old["session_id"]
+        item = table.get_item(
+            Key={"session_id": session_id}, ConsistentRead=True
+        ).get("Item")
+        if (item is None or item.get("session_id") != session_id
+                or item.get("participant_id") != old.get("participant_id")
+                or item.get("s3_key") != old.get("s3_key")
+                or item.get("status") != "received"):
+            raise ValueError(f"Remote metadata mismatch for {session_id}")
+        payload_path = output_dir / safe_s3_key_path(item["s3_key"])
+        if not payload_path.is_file():
+            raise ValueError(f"Downloaded payload is missing: {payload_path}")
+        item = json.loads(json.dumps(item, default=str))
+        metadata_path = payload_path.with_suffix(
+            f"{payload_path.suffix}.metadata.json"
+        )
+        if item == old:
+            continue
+        temporary = metadata_path.with_name(f"{metadata_path.name}.tmp")
+        try:
+            temporary.write_text(
+                json.dumps(item, indent=2, default=str), encoding="utf-8"
+            )
+            temporary.replace(metadata_path)
+        finally:
+            temporary.unlink(missing_ok=True)
+        session_catalog.upsert_session(catalog, item)
+        catalog.commit()
+        refreshed += 1
+    return refreshed
 
 
 def count_received_sessions(table):

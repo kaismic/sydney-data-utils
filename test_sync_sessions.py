@@ -15,6 +15,10 @@ class FakeTable:
     def query(self, **_kwargs):
         return {"Items": self.items}
 
+    def get_item(self, **kwargs):
+        return {"Item": next((row for row in self.items
+                              if row["session_id"] == kwargs["Key"]["session_id"]), None)}
+
 
 class FakeS3:
     def __init__(self, fail=False):
@@ -43,6 +47,35 @@ def item():
 
 
 class SyncSessionsTests(unittest.TestCase):
+    def test_refresh_updates_sidecar_and_catalog_without_payload_or_checkpoint_change(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            old = item()
+            payload = root.joinpath(*Path(old["s3_key"]).parts)
+            payload.parent.mkdir(parents=True)
+            payload.write_bytes(b"original payload")
+            sidecar = payload.with_suffix(f"{payload.suffix}.metadata.json")
+            sidecar.write_text(json.dumps(old), encoding="utf-8")
+            checkpoint = root / ".download_checkpoint.json"
+            checkpoint.write_text('{"last_sync_key":"old"}', encoding="utf-8")
+            remote = {**old, "collection_country_code": "KR"}
+            with session_catalog.connect(root / "catalog.sqlite3") as catalog:
+                session_catalog.upsert_sessions(catalog, [old])
+                session_catalog.record_download(catalog, old["session_id"], {
+                    "payload_path": str(payload), "metadata_path": str(sidecar),
+                    "json_path": None,
+                }, root)
+                self.assertEqual(query_sessions.refresh_existing_metadata(
+                    FakeTable([remote]), catalog, root), 1)
+                self.assertEqual(query_sessions.refresh_existing_metadata(
+                    FakeTable([remote]), catalog, root), 0)
+                self.assertEqual(session_catalog.session_items(catalog)[0][
+                    "collection_country_code"], "KR")
+                self.assertEqual(len(session_catalog.pending_download_items(catalog)), 0)
+            self.assertEqual(json.loads(sidecar.read_text())["collection_country_code"], "KR")
+            self.assertEqual(payload.read_bytes(), b"original payload")
+            self.assertEqual(checkpoint.read_text(), '{"last_sync_key":"old"}')
+
     def test_sync_catalogues_metadata_and_records_download(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             root = Path(tmp_dir)

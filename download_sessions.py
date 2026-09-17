@@ -69,6 +69,7 @@ def run_from_config(config):
         decompress=config_bool(config, "decompress", default=False),
         overwrite=config_bool(config, "overwrite", default=False),
         catalog_file=configured_catalog_file(config, output_dir),
+        refresh_metadata=config_bool(config, "refresh-metadata", default=False),
     )
 
 

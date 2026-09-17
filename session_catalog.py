@@ -5,12 +5,13 @@ from pathlib import Path
 
 
 CATALOG_FILENAME = ".session_catalog.sqlite3"
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 
 SESSION_COLUMNS = (
     "session_id",
     "participant_id",
+    "collection_country_code",
     "device_uuid",
     "vehicle_type",
     "phone_position",
@@ -56,6 +57,7 @@ def initialize(connection):
         CREATE TABLE IF NOT EXISTS sessions (
             session_id TEXT PRIMARY KEY,
             participant_id TEXT NOT NULL,
+            collection_country_code TEXT,
             device_uuid TEXT,
             vehicle_type TEXT,
             phone_position TEXT,
@@ -99,6 +101,9 @@ def initialize(connection):
             ON downloads(download_status);
         """
     )
+    columns = {row[1] for row in connection.execute("PRAGMA table_info(sessions)")}
+    if "collection_country_code" not in columns:
+        connection.execute("ALTER TABLE sessions ADD COLUMN collection_country_code TEXT")
     connection.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
     connection.commit()
 
