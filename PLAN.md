@@ -19,4 +19,5 @@
 - Added transport-mode summary reporting grouped by barometer availability, with an `unknown` group for missing metadata.
 - Added optional LaTeX output for the observed sensor-rate range report.
 - Added global mean and median observed-rate statistics for each sensor.
-- Added collection-country filtering to the observed sensor-rate report.
+- Added labelled-country and unlabelled-session filtering to the observed
+  sensor-rate report.

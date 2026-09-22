@@ -201,11 +201,24 @@ class ReportObservedHzTests(unittest.TestCase):
                             }
                         },
                     },
+                    {
+                        "participant_id": "participant_blank",
+                        "collection_country_code": "  ",
+                        "device_uuid": "device-blank",
+                        "metadata": {
+                            "sensor_manifest": {
+                                "accelerometer": {"observed_hz": 25}
+                            }
+                        },
+                    },
                 ],
             )
 
             report = report_observed_hz.build_report(
                 catalog_file, country_code="kr"
+            )
+            unlabelled_report = report_observed_hz.build_report(
+                catalog_file, unlabelled=True
             )
 
         self.assertEqual(
@@ -219,6 +232,28 @@ class ReportObservedHzTests(unittest.TestCase):
             report["per_sensor_values"], {"accelerometer": [50.0]}
         )
         self.assertEqual(report["overall"], report_observed_hz.RateRange(50, 50))
+        self.assertEqual(
+            unlabelled_report["per_sensor_values"],
+            {"accelerometer": [200.0, 25.0]},
+        )
+        self.assertCountEqual(
+            (
+                participant_id
+                for participant_id, _, _ in
+                unlabelled_report["per_participant_device_sensor"]
+            ),
+            ["participant_unknown", "participant_blank"],
+        )
+
+    def test_rejects_combined_country_filters(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            catalog_file = Path(tmp_dir) / ".session_catalog.sqlite3"
+            write_catalog(catalog_file, [])
+
+            with self.assertRaisesRegex(ValueError, "mutually exclusive"):
+                report_observed_hz.build_report(
+                    catalog_file, country_code="KR", unlabelled=True
+                )
 
     def test_main_prints_all_report_sections(self):
         with tempfile.TemporaryDirectory() as tmp_dir:

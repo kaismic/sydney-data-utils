@@ -93,6 +93,13 @@ python report_observed_hz.py --country-code KR
 python report_observed_hz.py --country-code AU
 ```
 
+Use `--unlabelled` instead to include only sessions whose collection country
+code is missing or blank. It cannot be combined with `--country-code`:
+
+```powershell
+python report_observed_hz.py --unlabelled
+```
+
 A catalogue can also be supplied directly:
 
 ```powershell

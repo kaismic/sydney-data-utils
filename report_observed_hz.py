@@ -70,7 +70,8 @@ def main(argv=None):
             f"Defaults to {DEFAULT_DECIMAL_PLACES}."
         ),
     )
-    parser.add_argument(
+    country_filter = parser.add_mutually_exclusive_group()
+    country_filter.add_argument(
         "--country-code",
         type=country_code,
         metavar="CC",
@@ -79,11 +80,20 @@ def main(argv=None):
             "country code (for example, KR or AU)."
         ),
     )
+    country_filter.add_argument(
+        "--unlabelled",
+        action="store_true",
+        help="Include only sessions without a collection country code.",
+    )
     args = parser.parse_args(argv)
 
     try:
         catalog_file = args.catalog_file or catalog_file_from_config(args.config)
-        report = build_report(catalog_file, country_code=args.country_code)
+        report = build_report(
+            catalog_file,
+            country_code=args.country_code,
+            unlabelled=args.unlabelled,
+        )
     except (OSError, sqlite3.Error, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -123,10 +133,12 @@ def catalog_file_from_config(config_file):
     return configured_catalog_file(config, output_dir)
 
 
-def build_report(catalog_file, country_code=None):
+def build_report(catalog_file, country_code=None, unlabelled=False):
     catalog_file = Path(catalog_file).expanduser().resolve()
     if not catalog_file.is_file():
         raise ValueError(f"Session catalogue not found: {catalog_file}")
+    if country_code is not None and unlabelled:
+        raise ValueError("country_code and unlabelled filters are mutually exclusive")
     if country_code is not None:
         country_code = normalized_country_code(country_code)
 
@@ -140,6 +152,11 @@ def build_report(catalog_file, country_code=None):
         if country_code is not None:
             query += " WHERE UPPER(TRIM(collection_country_code)) = ?"
             parameters = (country_code,)
+        elif unlabelled:
+            query += (
+                " WHERE collection_country_code IS NULL"
+                " OR TRIM(collection_country_code) = ''"
+            )
         rows = catalog.execute(query, parameters)
         for row in rows:
             participant_id = normalized_participant_id(row["participant_id"])
