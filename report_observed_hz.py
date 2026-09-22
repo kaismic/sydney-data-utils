@@ -70,11 +70,20 @@ def main(argv=None):
             f"Defaults to {DEFAULT_DECIMAL_PLACES}."
         ),
     )
+    parser.add_argument(
+        "--country-code",
+        type=country_code,
+        metavar="CC",
+        help=(
+            "Include only sessions labelled with this two-letter collection "
+            "country code (for example, KR or AU)."
+        ),
+    )
     args = parser.parse_args(argv)
 
     try:
         catalog_file = args.catalog_file or catalog_file_from_config(args.config)
-        report = build_report(catalog_file)
+        report = build_report(catalog_file, country_code=args.country_code)
     except (OSError, sqlite3.Error, ValueError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
@@ -94,25 +103,44 @@ def non_negative_int(value):
     return number
 
 
+def country_code(value):
+    try:
+        return normalized_country_code(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
+def normalized_country_code(value):
+    normalized = str(value).strip().upper()
+    if len(normalized) != 2 or not normalized.isalpha():
+        raise ValueError("must be a two-letter country code")
+    return normalized
+
+
 def catalog_file_from_config(config_file):
     config = read_config(config_file)
     output_dir = configured_output_dir(config)
     return configured_catalog_file(config, output_dir)
 
 
-def build_report(catalog_file):
+def build_report(catalog_file, country_code=None):
     catalog_file = Path(catalog_file).expanduser().resolve()
     if not catalog_file.is_file():
         raise ValueError(f"Session catalogue not found: {catalog_file}")
+    if country_code is not None:
+        country_code = normalized_country_code(country_code)
 
     per_participant_device_sensor = {}
     per_sensor = {}
     per_sensor_values = {}
     overall = None
     with closing(read_only_connection(catalog_file)) as catalog:
-        rows = catalog.execute(
-            "SELECT participant_id, device_uuid, metadata_json FROM sessions"
-        )
+        query = "SELECT participant_id, device_uuid, metadata_json FROM sessions"
+        parameters = ()
+        if country_code is not None:
+            query += " WHERE UPPER(TRIM(collection_country_code)) = ?"
+            parameters = (country_code,)
+        rows = catalog.execute(query, parameters)
         for row in rows:
             participant_id = normalized_participant_id(row["participant_id"])
             device_uuid = normalized_device_uuid(row["device_uuid"])

@@ -16,6 +16,7 @@ def write_catalog(path, sessions):
             """
             CREATE TABLE sessions (
                 participant_id TEXT,
+                collection_country_code TEXT,
                 device_uuid TEXT,
                 metadata_json TEXT NOT NULL
             )
@@ -23,12 +24,18 @@ def write_catalog(path, sessions):
         )
         catalog.executemany(
             """
-            INSERT INTO sessions (participant_id, device_uuid, metadata_json)
-            VALUES (?, ?, ?)
+            INSERT INTO sessions (
+                participant_id,
+                collection_country_code,
+                device_uuid,
+                metadata_json
+            )
+            VALUES (?, ?, ?, ?)
             """,
             [
                 (
                     session["participant_id"],
+                    session.get("collection_country_code"),
                     session["device_uuid"],
                     json.dumps(session["metadata"]),
                 )
@@ -158,6 +165,61 @@ class ReportObservedHzTests(unittest.TestCase):
         )
         self.assertEqual(report["per_sensor_values"], {"barometer": [4.5]})
 
+    def test_filters_sessions_by_collection_country_code(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            catalog_file = Path(tmp_dir) / ".session_catalog.sqlite3"
+            write_catalog(
+                catalog_file,
+                [
+                    {
+                        "participant_id": "participant_kr",
+                        "collection_country_code": "KR",
+                        "device_uuid": "device-kr",
+                        "metadata": {
+                            "sensor_manifest": {
+                                "accelerometer": {"observed_hz": 50}
+                            }
+                        },
+                    },
+                    {
+                        "participant_id": "participant_au",
+                        "collection_country_code": "AU",
+                        "device_uuid": "device-au",
+                        "metadata": {
+                            "sensor_manifest": {
+                                "accelerometer": {"observed_hz": 100}
+                            }
+                        },
+                    },
+                    {
+                        "participant_id": "participant_unknown",
+                        "collection_country_code": None,
+                        "device_uuid": "device-unknown",
+                        "metadata": {
+                            "sensor_manifest": {
+                                "accelerometer": {"observed_hz": 200}
+                            }
+                        },
+                    },
+                ],
+            )
+
+            report = report_observed_hz.build_report(
+                catalog_file, country_code="kr"
+            )
+
+        self.assertEqual(
+            report["per_participant_device_sensor"],
+            {
+                ("participant_kr", "device-kr", "accelerometer"):
+                    report_observed_hz.RateRange(50, 50)
+            },
+        )
+        self.assertEqual(
+            report["per_sensor_values"], {"accelerometer": [50.0]}
+        )
+        self.assertEqual(report["overall"], report_observed_hz.RateRange(50, 50))
+
     def test_main_prints_all_report_sections(self):
         with tempfile.TemporaryDirectory() as tmp_dir:
             catalog_file = Path(tmp_dir) / ".session_catalog.sqlite3"
@@ -256,6 +318,15 @@ class ReportObservedHzTests(unittest.TestCase):
             argparse.ArgumentTypeError, "non-negative integer"
         ):
             report_observed_hz.non_negative_int("-1")
+
+    def test_normalizes_country_code(self):
+        self.assertEqual(report_observed_hz.country_code(" kr "), "KR")
+
+    def test_rejects_invalid_country_code(self):
+        with self.assertRaisesRegex(
+            argparse.ArgumentTypeError, "two-letter country code"
+        ):
+            report_observed_hz.country_code("KOR")
 
 
 if __name__ == "__main__":

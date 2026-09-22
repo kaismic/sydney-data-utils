@@ -84,6 +84,15 @@ by default. Displayed rates are rounded to four decimal places. Use
 python report_observed_hz.py --decimal-places 2
 ```
 
+Use `--country-code` to include only sessions recorded in one labelled
+collection country. The value is case-insensitive and must be a two-letter
+code; sessions without a country label are excluded when this filter is used:
+
+```powershell
+python report_observed_hz.py --country-code KR
+python report_observed_hz.py --country-code AU
+```
+
 A catalogue can also be supplied directly:
 
 ```powershell
