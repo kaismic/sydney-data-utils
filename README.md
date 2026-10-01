@@ -197,12 +197,14 @@ Print the same report as LaTeX `table` and `tabular` environments:
 python report_downloaded_sessions_latex.py
 ```
 
-The LaTeX report supports the same optional directory, `--config`, and
-`--scan-payloads` arguments. Its output uses only standard LaTeX table commands,
-escapes reserved characters in data, and can be redirected to a `.tex` file:
+The LaTeX report supports the same optional directory, `--config`,
+`--scan-payloads`, and `--country-code` arguments. Its output uses only standard
+LaTeX table commands, escapes reserved characters in data, and can be redirected
+to a `.tex` file:
 
 ```powershell
 python report_downloaded_sessions_latex.py D:/us-tmd/downloaded_sessions > session-report.tex
+python report_downloaded_sessions_latex.py --country-code AU > au-session-report.tex
 ```
 
 ## Synchronization requirements

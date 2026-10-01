@@ -1,6 +1,7 @@
 import sys
 import unittest
 from pathlib import Path
+from unittest import mock
 
 
 MODULE_DIR = Path(__file__).resolve().parent
@@ -10,6 +11,45 @@ import report_downloaded_sessions_latex
 
 
 class ReportDownloadedSessionsLatexTests(unittest.TestCase):
+    def test_main_passes_normalized_country_code_to_shared_report(self):
+        report = {"summary_rows": [], "errors": []}
+        with (
+            mock.patch.object(
+                report_downloaded_sessions_latex,
+                "read_config",
+                return_value={},
+            ),
+            mock.patch.object(
+                report_downloaded_sessions_latex,
+                "configured_output_dir",
+                return_value=Path("downloads"),
+            ),
+            mock.patch.object(
+                report_downloaded_sessions_latex,
+                "configured_catalog_file",
+                return_value=Path("missing-catalog.sqlite3"),
+            ),
+            mock.patch.object(
+                report_downloaded_sessions_latex.report_downloaded_sessions,
+                "build_report",
+                return_value=report,
+            ) as build_report,
+            mock.patch.object(
+                report_downloaded_sessions_latex,
+                "render_latex_report",
+                return_value="latex",
+            ),
+            mock.patch("builtins.print"),
+        ):
+            report_downloaded_sessions_latex.main(["--country-code", "kr"])
+
+        build_report.assert_called_once_with(
+            Path("downloads"),
+            scan_payloads=False,
+            catalog_file=None,
+            country_code="KR",
+        )
+
     def test_escape_latex_escapes_reserved_characters(self):
         escaped = report_downloaded_sessions_latex.escape_latex(
             r"a_b & 5% $x# {y} ~^ C:\data"

@@ -21,4 +21,5 @@
 - Added global mean and median observed-rate statistics for each sensor.
 - Added labelled-country and unlabelled-session filtering to the observed
   sensor-rate report.
-- Added labelled-country filtering to the downloaded-session terminal report.
+- Added labelled-country filtering to the downloaded-session terminal and
+  LaTeX reports.

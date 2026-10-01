@@ -83,6 +83,15 @@ def main(argv=None):
             "slower and uses memory proportional to the largest session."
         ),
     )
+    parser.add_argument(
+        "--country-code",
+        type=report_downloaded_sessions.country_code,
+        metavar="CC",
+        help=(
+            "Include only sessions labelled with this two-letter collection "
+            "country code (for example, KR or AU)."
+        ),
+    )
     args = parser.parse_args(argv)
 
     config = read_config(args.config)
@@ -92,6 +101,7 @@ def main(argv=None):
         directory,
         scan_payloads=args.scan_payloads,
         catalog_file=catalog_file if catalog_file.exists() else None,
+        country_code=args.country_code,
     )
     print(render_latex_report(report))
 
