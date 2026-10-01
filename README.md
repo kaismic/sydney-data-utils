@@ -169,6 +169,14 @@ as `unknown`. A directory can also be supplied explicitly:
 python report_downloaded_sessions.py D:/us-tmd/downloaded_sessions
 ```
 
+Use `--country-code` to report only sessions from one labelled collection
+country. The value is case-insensitive and must be a two-letter code:
+
+```powershell
+python report_downloaded_sessions.py --country-code KR
+python report_downloaded_sessions.py --country-code AU
+```
+
 By default, downloaded sessions are summarized from the SQLite catalogue
 without decoding their large sensor arrays. When no catalogue exists, the
 legacy sidecar and payload fallbacks remain available. Fields absent from old

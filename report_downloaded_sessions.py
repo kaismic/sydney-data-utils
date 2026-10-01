@@ -25,6 +25,7 @@ class SessionInfo:
     path: Path
     session_id: str
     participant_id: str
+    collection_country_code: str | None
     device_id: str
     vehicle_type: str
     barometer_available: bool | None
@@ -63,6 +64,15 @@ def main(argv=None):
             "slower and uses memory proportional to the largest session."
         ),
     )
+    parser.add_argument(
+        "--country-code",
+        type=country_code,
+        metavar="CC",
+        help=(
+            "Include only sessions labelled with this two-letter collection "
+            "country code (for example, KR or AU)."
+        ),
+    )
     args = parser.parse_args(argv)
 
     config = read_config(args.config)
@@ -72,23 +82,51 @@ def main(argv=None):
         directory,
         scan_payloads=args.scan_payloads,
         catalog_file=catalog_file if catalog_file.exists() else None,
+        country_code=args.country_code,
     )
     print(render_report(report))
 
 
-def build_report(directory, scan_payloads=False, catalog_file=None):
+def country_code(value):
+    try:
+        return normalized_country_code(value)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(str(exc)) from exc
+
+
+def normalized_country_code(value):
+    normalized = str(value).strip().upper()
+    if len(normalized) != 2 or not normalized.isalpha():
+        raise ValueError("must be a two-letter country code")
+    return normalized
+
+
+def build_report(
+    directory,
+    scan_payloads=False,
+    catalog_file=None,
+    country_code=None,
+):
     root = Path(directory).expanduser()
+    if country_code is not None:
+        country_code = normalized_country_code(country_code)
     if catalog_file:
         sessions, errors = load_catalog_sessions(
             root, catalog_file, scan_payloads=scan_payloads
         )
     else:
         sessions, errors = load_sessions(root, scan_payloads=scan_payloads)
+    if country_code is not None:
+        sessions = [
+            session for session in sessions
+            if session.collection_country_code == country_code
+        ]
     return {
         "root": root,
+        "country_code": country_code,
         "sessions": sessions,
         "errors": errors,
-        "summary_rows": summary_rows(root, sessions, errors),
+        "summary_rows": summary_rows(root, sessions, errors, country_code),
         "mode_count_rows": participant_mode_count_rows(sessions),
         "duration_rows": participant_duration_rows(sessions),
         "participant_rows": participant_summary_rows(sessions),
@@ -168,6 +206,9 @@ def load_session_info(path, scan_payload=False, metadata=None):
         path=Path(path),
         session_id=str(first_value(payload, metadata, "session_id") or Path(path).stem),
         participant_id=participant_id_for(path, payload, metadata),
+        collection_country_code=stored_country_code(
+            first_value(payload, metadata, "collection_country_code")
+        ),
         device_id=str(
             first_value(payload, metadata, "device_uuid", "device_id")
             or device_id_from_path(path)
@@ -252,6 +293,12 @@ def normalized_text(value):
     return str(value).strip().lower() or UNKNOWN
 
 
+def stored_country_code(value):
+    if value is None:
+        return None
+    return str(value).strip().upper() or None
+
+
 def sensor_available(payload, metadata, sensor_name):
     manifest = first_value(payload, metadata, "sensor_manifest")
     if isinstance(manifest, str):
@@ -310,9 +357,9 @@ def metadata_file_size(metadata, path):
     return value if value is not None else Path(path).stat().st_size
 
 
-def summary_rows(root, sessions, errors):
+def summary_rows(root, sessions, errors, country_code=None):
     total_duration = sum_duration(session.duration_seconds for session in sessions)
-    return [
+    rows = [
         ("Output directory", str(root)),
         ("Session files indexed", str(len(sessions))),
         (
@@ -329,6 +376,9 @@ def summary_rows(root, sessions, errors):
         ("Earliest upload", format_timestamp(min_uploaded_at(sessions))),
         ("Latest upload", format_timestamp(max_uploaded_at(sessions))),
     ]
+    if country_code is not None:
+        rows.insert(1, ("Collection country", country_code))
+    return rows
 
 
 def participant_mode_count_rows(sessions):

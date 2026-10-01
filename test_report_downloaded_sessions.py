@@ -1,3 +1,4 @@
+import argparse
 import gzip
 import json
 import sys
@@ -205,6 +206,7 @@ class ReportDownloadedSessionsTests(unittest.TestCase):
             item = {
                 "session_id": "s1",
                 "participant_id": "participant_001",
+                "collection_country_code": "KR",
                 "device_uuid": "device-a",
                 "vehicle_type": "bus",
                 "phone_position": "hand",
@@ -239,12 +241,59 @@ class ReportDownloadedSessionsTests(unittest.TestCase):
                 )
 
         self.assertEqual(len(report["sessions"]), 1)
+        self.assertEqual(report["sessions"][0].collection_country_code, "KR")
         self.assertEqual(report["sessions"][0].sample_count, 10)
         self.assertFalse(report["sessions"][0].barometer_available)
         self.assertIn(
             ["bus", "unavailable", "1", "1", "00:00:30", "10"],
             report["mode_barometer_rows"],
         )
+
+    def test_report_filters_sessions_by_collection_country_code(self):
+        with tempfile.TemporaryDirectory() as tmp_dir:
+            root = Path(tmp_dir)
+            for session_id, participant_id, country in (
+                ("s1", "participant_001", "KR"),
+                ("s2", "participant_002", "AU"),
+            ):
+                path = (
+                    root
+                    / "raw"
+                    / participant_id
+                    / "device-a"
+                    / f"{session_id}.json.gz"
+                )
+                write_gzip_json(path, {"samples": []})
+                path.with_suffix(".gz.metadata.json").write_text(
+                    json.dumps(
+                        {
+                            "session_id": session_id,
+                            "participant_id": participant_id,
+                            "collection_country_code": country,
+                            "vehicle_type": "bus",
+                            "sample_count": 1,
+                        }
+                    ),
+                    encoding="utf-8",
+                )
+
+            report = report_downloaded_sessions.build_report(
+                root, country_code=" kr "
+            )
+
+        self.assertEqual(report["country_code"], "KR")
+        self.assertEqual(
+            [session.session_id for session in report["sessions"]], ["s1"]
+        )
+        self.assertIn(("Collection country", "KR"), report["summary_rows"])
+        self.assertIn(["Total", "1", "1"], report["mode_count_rows"])
+
+    def test_rejects_invalid_country_code(self):
+        with self.assertRaisesRegex(ValueError, "two-letter country code"):
+            report_downloaded_sessions.build_report("downloads", country_code="KOR")
+
+        with self.assertRaises(argparse.ArgumentTypeError):
+            report_downloaded_sessions.country_code("KOR")
 
     def test_render_report_includes_requested_section_titles(self):
         report = {
